@@ -1,0 +1,35 @@
+=== ChirpDrop 2.0 Physical OFDM Transmission Retry Report ===
+Audio format       : AudioFormat(48000Hz, ch=1, float32)
+Mic permission     : true
+Input devices (1):
+  - [0] <INPUT_DEVICE> (ch=2, ok=true, default=true)
+Output devices (1):
+  - [0] <OUTPUT_DEVICE> (ch=2, ok=true, default=true)
+Selected input     : [0] <INPUT_DEVICE>
+Selected output    : [0] <OUTPUT_DEVICE>
+Payload            : "ChirpDrop 2.0" (13 B), packetId=2030, wire=29 B, coded=476 bits, symbols=3
+TX scaling         : 0.5x of default (peak=0.250000, rms=0.106118, burstSamples=17760, totalTxSamples=53760)
+
+=== Capture Telemetry ===
+Playback           : 53760 samples (1120 ms) on "[0] <OUTPUT_DEVICE>"
+Recorded           : 105600 samples (2200 ms, expected=105600, delta=0)
+Raw signal         : peak=0.029707, rms=0.003250, clippedSamples=0, nonZero=true
+Overflow status    : WinMM finite-capture sampleDelta=0 (0 dropped capture frames=true; note: WinMM waveIn does not expose driver-level overflow counters)
+Saved WAV          : <PROJECT_DIR>\physical_ofdm_2030_retry_recording.wav
+
+--- Raw Unfiltered Decode ---
+Max chirp envelope : 0.790599 at idx=16445, max |rho|=0.779215
+Decode outcome     : FAILED
+Error              : OfdmIntegratedException: Failed to recover a CRC-valid OFDM packet from 4 symbol(s) (PacketFramingException: Invalid packet magic [0x4e, 0x19]; expected "CD".)
+
+Filtered copy stat : peak=0.029417, rms=0.003220 (out-of-band energy removed=1.9%)
+--- 1100-3600 Hz Zero-Phase Bandpass Decode ---
+Max chirp envelope : 0.791072 at idx=16445, max |rho|=0.779689
+Decode outcome     : FAILED
+Error              : OfdmIntegratedException: Failed to recover a CRC-valid OFDM packet from 4 symbol(s) (PacketFramingException: Invalid packet magic [0x4e, 0x19]; expected "CD".)
+
+=== Summary ===
+Raw unfiltered pass: FAIL
+Bandpass pass      : FAIL
+Bandpass needed?   : false
+FINAL VERDICT      : FAIL

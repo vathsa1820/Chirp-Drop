@@ -1,0 +1,57 @@
+=== ChirpDrop 2.0 Physical Acoustic File Transfer Verification Report ===
+Mode               : Offline verification of preserved physical recording
+
+=== Stage 1: Preserved Artifacts Loaded ===
+Source file        : <PROJECT_DIR>\physical_file_transfer_32b_source.bin (32 B)
+Source bytes (hex) : 00 5c a5 ee 37 80 c9 12 5b a4 ed 36 7f c8 11 5a a3 ec 35 7e c7 10 59 a2 eb 34 7d c6 0f 58 a1 ff
+Source SHA-256     : d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016 (protocol)
+Source SHA-256 OS  : d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016 (PowerShell Get-FileHash)
+Preserved WAV      : <PROJECT_DIR>\physical_file_transfer_32b_recording.wav
+WAV properties     : 48000 Hz, ch=1, 16-bit, 173568 samples (3.616 s)
+WAV signal stats   : peak=0.119415, rms=0.013708, clippedSamples=0
+
+=== Stage 2: Acoustic Chirp Synchronization ===
+Detected chirps    : 2
+  Hit[0]: idx=16723 (0.3484 s), confidence=0.805701
+  Hit[1]: idx=72115 (1.5024 s), confidence=0.802719
+
+=== Stage 3: OFDM Frame Decoding & Session Ingestion ===
+
+--- Frame 0 (META) ---
+Decoder path       : PRIMARY (LTF only)
+Chirp detection    : idx=512 (0.0107 s), confidence=0.805703
+CFO estimation     : est=0.0252 Hz, residual=-0.0000 Hz, ltf_rel_error=0.4345 -> 0.4344
+LTF channel        : mean|H|=0.1088, min|H|=0.0151, max|H|=0.2273, dynRange=23.58 dB, consistency=0.4317, estChSNR=13.11 dB, ltfInband=0.9990
+Payload / FEC      : symbols=9, pilotGainRatio=18.7403, mean|CPE|=0.1837 rad, payloadInband=0.9960, EVM=-3.16 dB, minMargin=0.0037, rawHardBitErrors=104
+Wire frame         : packetId=2040, wireLen=83 B, payloadLen=67 B, indepCrcOk=true (0x45b99914)
+Decoded META PDU   : fileId=2040, fileName="test_32b.bin", totalSize=32 B, chunkSize=32 B, chunkCount=1, sha256=d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016
+Session ingest     : status=accepted, seq=null, receivedChunks=0/1, completeAndVerified=false
+
+--- Frame 1 (CHUNK seq=0) ---
+Decoder path       : PRIMARY (LTF only)
+Chirp detection    : idx=512 (0.0107 s), confidence=0.802718
+CFO estimation     : est=0.0762 Hz, residual=-0.0001 Hz, ltf_rel_error=0.4187 -> 0.4182
+LTF channel        : mean|H|=0.1024, min|H|=0.0039, max|H|=0.2044, dynRange=34.50 dB, consistency=0.4096, estChSNR=13.59 dB, ltfInband=0.9990
+Payload / FEC      : symbols=6, pilotGainRatio=23.0466, mean|CPE|=0.2643 rad, payloadInband=0.9959, EVM=3.11 dB, minMargin=0.0010, rawHardBitErrors=69
+Wire frame         : packetId=1, wireLen=57 B, payloadLen=41 B, indepCrcOk=true (0x7bbc36d0)
+Decoded CHUNK PDU  : fileId=2040, seq=0, dataLen=32 B
+Session ingest     : status=accepted, seq=0, receivedChunks=1/1, completeAndVerified=true
+
+=== Stage 4: Metadata, Chunk Sequence, Reassembly & SHA-256 ===
+Metadata verified  : true
+Chunk seq verified : true (seq=0)
+Reconstructed file : <PROJECT_DIR>\physical_file_transfer_32b_reconstructed.bin (32 B)
+Recovered (hex)    : 00 5c a5 ee 37 80 c9 12 5b a4 ed 36 7f c8 11 5a a3 ec 35 7e c7 10 59 a2 eb 34 7d c6 0f 58 a1 ff
+Exact bytes match  : true
+Protocol SHA-256   : d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016 (match=true)
+External OS SHA-256: d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016 (match=true)
+Duplicates count   : 0
+Corrupted count    : 0
+Receiver ACK kind  : completeVerified
+
+=== Verification Verdict ===
+Stage 1 (WAV/Src)  : PASS
+Stage 2 (Sync)     : PASS (2 chirps)
+Stage 3 (OFDM/PDU) : PASS (META 67 B / 9 sym, CHUNK 41 B / 6 sym)
+Stage 4 (Reassm/H) : PASS
+FINAL VERDICT      : PASS

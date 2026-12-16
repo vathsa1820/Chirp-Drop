@@ -1,0 +1,23 @@
+NOTE: Synthetic OFDM waveform/ARQ benchmark only (does not measure live dual-PC acoustic channel performance).
+
+=== Baseline Silence Guards (512 B: pre=0.60s, lead=0.30s, post=0.50s, ackPre=0.45s, ackPost=0.25s, guard=0.15s) ===
+Chunk(B) | Chunks | Syms | Encode(ms) | Acoustic(s) | AckWait(ms) | Retries | RetryTime(s) | DecodeRate | SHA256 | Goodput(B/s)
+      32 |     16 |  105 |       66.6 |       45.29 |     21988.3 |       0 |         0.00 |     100.0% |   PASS |        10.08
+      64 |      8 |   81 |       14.2 |       24.81 |     10626.3 |       0 |         0.00 |     100.0% |   PASS |        18.53
+     128 |      4 |   73 |       13.9 |       15.47 |      5656.1 |       0 |         0.00 |     100.0% |   PASS |        30.06
+     256 |      2 |   67 |       12.8 |       10.80 |      3298.1 |       0 |         0.00 |     100.0% |   PASS |        43.64
+
+=== Reduced Tail/Guard Silence (512 B: pre=0.60s, lead=0.30s, post=0.22s, ackPre=0.30s, ackPost=0.20s, guard=0.08s) ===
+Chunk(B) | Chunks | Syms | Encode(ms) | Acoustic(s) | AckWait(ms) | Retries | RetryTime(s) | DecodeRate | SHA256 | Goodput(B/s)
+      32 |     16 |  105 |       20.6 |       37.13 |     18463.4 |       0 |         0.00 |     100.0% |   PASS |        12.77
+      64 |      8 |   81 |       13.8 |       20.49 |      8822.6 |       0 |         0.00 |     100.0% |   PASS |        23.23
+     128 |      4 |   73 |       14.2 |       13.07 |      4658.3 |       0 |         0.00 |     100.0% |   PASS |        36.74
+     256 |      2 |   67 |       12.8 |        9.36 |      2700.0 |       0 |         0.00 |     100.0% |   PASS |        51.85
+
+=== Reduced Tail/Guard Silence + 1 Injected Packet Drop Retransmission (512 B) ===
+Chunk(B) | Chunks | Syms | Encode(ms) | Acoustic(s) | AckWait(ms) | Retries | RetryTime(s) | DecodeRate | SHA256 | Goodput(B/s)
+      32 |     16 |  111 |       22.9 |       38.21 |     18493.7 |       1 |         2.50 |      94.4% |   PASS |        12.40
+      64 |      8 |   90 |       16.7 |       21.77 |      8817.2 |       1 |         2.50 |      90.0% |   PASS |        21.89
+     128 |      4 |   89 |       16.0 |       14.79 |      4652.5 |       1 |         2.88 |      83.3% |   PASS |        32.54
+     256 |      2 |   96 |       19.0 |       11.91 |      2698.2 |       1 |         3.65 |      75.0% |   PASS |        40.92
+

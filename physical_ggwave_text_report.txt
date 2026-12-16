@@ -1,0 +1,11 @@
+=== ChirpDrop 2.0 Physical GGWave Text Verification ===
+Format             : AudioFormat(48000Hz, ch=1, float32)
+Mic permission     : true
+Selected input     : <INPUT_DEVICE> (id=0)
+Selected output    : <OUTPUT_DEVICE> (id=0)
+Original text      : "ChirpDrop 2.0 GGWave live 🚀"
+TX duration        : 3.50 s
+RX count           : 1
+Received text      : "ChirpDrop 2.0 GGWave live 🚀"
+Exact UTF-8 match  : true
+FINAL VERDICT      : PASS

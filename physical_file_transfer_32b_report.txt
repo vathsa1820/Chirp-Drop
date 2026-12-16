@@ -1,0 +1,27 @@
+=== ChirpDrop 2.0 Physical Acoustic File Transfer Report (32 Bytes, One-Way) ===
+Audio format       : AudioFormat(48000Hz, ch=1, float32)
+Mic permission     : true
+Selected input     : [0] <INPUT_DEVICE>
+Selected output    : [0] <OUTPUT_DEVICE>
+Source file        : <PROJECT_DIR>\physical_file_transfer_32b_source.bin (32 B)
+Source bytes (hex) : 00 5c a5 ee 37 80 c9 12 5b a4 ed 36 7f c8 11 5a a3 ec 35 7e c7 10 59 a2 eb 34 7d c6 0f 58 a1 ff
+Original SHA-256   : d7e8ff0876c9b5f0cbe6de14a7f32deaa71e2b4a864f38cdb9406e471b0ac016
+Transfer metadata  : fileId=2040, fileName="test_32b.bin", chunkSize=32, chunkCount=1
+META OFDM frame    : wire=83 B, coded=1340 bits, symbols=9, samples=36192 (0.754 s), peak=0.499999
+CHUNK OFDM frame   : wire=57 B, coded=924 bits, symbols=6, samples=26976 (0.562 s), peak=0.499999
+Composite TX audio : 118368 samples (2.466 s), interFrameGap=0.40 s
+
+=== Capture Telemetry ===
+Playback           : 118368 samples (2466 ms) error=null
+Recorded           : 173568 samples (3616 ms, expected=173568, delta=0)
+Raw signal         : peak=0.119405, rms=0.013709, clippedSamples=0, nonZero=true
+Saved WAV          : <PROJECT_DIR>\physical_file_transfer_32b_recording.wav
+
+=== Synchronization & Frame Decoding ===
+Detected chirps    : 2
+  Hit[0]: idx=16723 (0.3484 s), confidence=0.805701
+  Hit[1]: idx=72115 (1.5024 s), confidence=0.802722
+
+ERROR decoding Frame 0 (META expected) [slice 16211..71603]: OfdmIntegratedException: Failed to recover a CRC-valid OFDM packet from 10 symbol(s) (primary and pilot-blended fallback failed) (OfdmIntegratedException: Failed to recover a CRC-valid OFDM packet from 10 symbol(s) (PacketFramingException: Invalid packet magic [0x4b, 0x1a]; expected "CD".))
+Stopping immediately without retry.
+FINAL VERDICT      : FAIL

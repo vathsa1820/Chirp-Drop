@@ -1,0 +1,13 @@
+# Copy this file to `android/key.properties` (gitignored) OR supply the
+# corresponding environment variables before running `flutter build apk --release`:
+#   CHIRPDROP_KEYSTORE_PATH
+#   CHIRPDROP_KEYSTORE_PASSWORD
+#   CHIRPDROP_KEY_ALIAS
+#   CHIRPDROP_KEY_PASSWORD
+#
+# Production release builds for `com.chirpdrop.app` reject debug, placeholder,
+# and temporary verification keystores. Never commit real signing keys or passwords.
+storeFile=E:/secure/keys/chirpdrop-production-upload.jks
+storePassword=REPLACE_WITH_PRODUCTION_PASSWORD
+keyAlias=chirpdrop-upload
+keyPassword=REPLACE_WITH_PRODUCTION_PASSWORD

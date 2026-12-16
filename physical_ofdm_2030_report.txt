@@ -1,0 +1,30 @@
+=== ChirpDrop 2.0 Physical OFDM Transmission Report ===
+Audio format       : AudioFormat(48000Hz, ch=1, float32)
+Input device       : <INPUT_DEVICE>
+Output device      : <OUTPUT_DEVICE>
+Payload            : "ChirpDrop 2.0" (13 B), packetId=2030, wire=29 B, coded=476 bits, symbols=3
+TX scaling         : 0.5x of default (peak=0.250000, rms=0.106118, burstSamples=17760, totalTxSamples=53760)
+
+=== Capture Telemetry ===
+Playback           : 53760 samples (1120 ms) on "<OUTPUT_DEVICE>"
+Recorded           : 105600 samples (2200 ms, expected=105600, delta=0)
+Raw signal         : peak=0.010915, rms=0.000614, clippedSamples=0, nonZero=true
+Overflow status    : WinMM finite-capture sampleDelta=0 (0 dropped capture frames=true; note: WinMM waveIn does not expose driver-level overflow counters)
+Saved WAV          : <PROJECT_DIR>\physical_ofdm_2030_recording.wav
+
+--- Raw Unfiltered Decode ---
+Max chirp envelope : 0.098463 at idx=51223, max |rho|=0.097918
+Decode outcome     : FAILED
+Error              : OfdmIntegratedException: No synchronization chirp detected (threshold=0.28).
+
+Filtered copy stat : peak=0.004983, rms=0.000222 (out-of-band energy removed=86.9%)
+--- 1100-3600 Hz Zero-Phase Bandpass Decode ---
+Max chirp envelope : 0.242525 at idx=86936, max |rho|=0.239713
+Decode outcome     : FAILED
+Error              : OfdmIntegratedException: No synchronization chirp detected (threshold=0.28).
+
+=== Summary ===
+Raw unfiltered pass: FAIL
+Bandpass pass      : FAIL
+Bandpass needed?   : false
+FINAL VERDICT      : FAIL

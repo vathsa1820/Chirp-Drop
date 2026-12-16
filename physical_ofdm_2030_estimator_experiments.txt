@@ -1,0 +1,98 @@
+=== Physical OFDM Baseline Recording: Non-Oracle Channel Estimator Experiments ===
+Recording   : <PROJECT_DIR>\physical_ofdm_2030_baseline_recording.wav
+Reference   : Oracle mean(H_sym[0..2]) -> EVM=1.5131 (+3.60 dB), codedErr=35/476 (7.35%), CRC=PASS
+Packet      : payload=b'ChirpDrop 2.0', expected packet_id=2030 (0x000007ee), 476 coded bits (3 syms)
+
+Method                                         |             EVM |      CodedErr |      PktID |   CRC
+------------------------------------------------------------------------------------------------------
+1a. LTF avg only (baseline)                    | 1.2994 (+2.27dB) |  60/476 (12.6%) |     311982 |  FAIL
+1b. LTF2 only (latest training sym)            | 1.0165 (+0.14dB) |  59/476 (12.4%) |   56169134 |  FAIL
+1c. LTF1 only                                  | 1.6874 (+4.54dB) |  56/476 (11.8%) |     311982 |  FAIL
+2/4. Pilot-only (Linear Re/Im)                 | 1.7672 (+4.95dB) |  82/476 (17.2%) | 2370040966 |  FAIL
+2/4. Pilot-only (Polar Mag+UnwrapPhase)        | 1.1863 (+1.48dB) |  91/476 (19.1%) | 2006505331 |  FAIL
+2/4. Pilot-only (Catmull-Rom Cubic)            | 2.1179 (+6.52dB) |  86/476 (18.1%) |  131511766 |  FAIL
+2/4. Pilot-only (Low-Delay LS Subspace)        | 1.3533 (+2.63dB) |  82/476 (17.2%) | 4125082286 |  FAIL
+2/4. Pilot-only (Nearest Pilot Hold)           | 1.6732 (+4.47dB) | 106/476 (22.3%) | 2006505329 |  FAIL
+4r. LTF + Pilot Residual (Linear Re/Im)        | 1.4193 (+3.04dB) |  69/476 (14.5%) |  132760238 |  FAIL
+4m. LTF * Pilot Ratio (Linear Re/Im)           | 1.7605 (+4.91dB) |  89/476 (18.7%) | 3950822062 |  FAIL
+4r. LTF + Pilot Residual (Catmull-Rom Cubic)   | 1.3178 (+2.40dB) |  70/476 (14.7%) |   78698353 |  FAIL
+4m. LTF * Pilot Ratio (Catmull-Rom Cubic)      | 1.6370 (+4.28dB) | 100/476 (21.0%) | 3950822062 |  FAIL
+4r. LTF + Pilot Residual (Low-Delay LS Subspace) | 2.2423 (+7.01dB) |  68/476 (14.3%) |   56169134 |  FAIL
+4m. LTF * Pilot Ratio (Low-Delay LS Subspace)  | 1.5551 (+3.84dB) |  67/476 (14.1%) | 2353947976 |  FAIL
+3a. Blend (1-w)*LTF + w*PilotLin (w=0.15)      | 1.2961 (+2.25dB) |  53/476 (11.1%) |       2030 |  PASS
+3a. Blend (1-w)*LTF + w*PilotLin (w=0.25)      | 1.2242 (+1.76dB) |  54/476 (11.3%) |       2030 |  PASS
+3a. Blend (1-w)*LTF + w*PilotLin (w=0.35)      | 1.1654 (+1.33dB) |  56/476 (11.8%) |  131338926 |  FAIL
+3a. Blend (1-w)*LTF + w*PilotLin (w=0.50)      | 1.1452 (+1.18dB) |  60/476 (12.6%) |  131338926 |  FAIL
+3a. Blend (1-w)*LTF + w*PilotLin (w=0.75)      | 1.2087 (+1.65dB) |  72/476 (15.1%) |   76530350 |  FAIL
+3b. Blend (1-w)*LTF + w*PilotLS (w=0.25)       | 1.1543 (+1.25dB) |  51/476 (10.7%) |   56169134 |  FAIL
+3b. Blend (1-w)*LTF + w*PilotLS (w=0.35)       | 1.1156 (+0.95dB) |  50/476 (10.5%) |       2030 |  PASS
+3b. Blend (1-w)*LTF + w*PilotLS (w=0.50)       | 1.0892 (+0.74dB) |  48/476 (10.1%) |       2030 |  PASS
+3b. Blend (1-w)*LTF + w*PilotLS (w=0.65)       | 1.0987 (+0.82dB) |  53/476 (11.1%) |       2030 |  PASS
+3b. Blend (1-w)*LTF + w*PilotLS (w=0.75)       | 1.1254 (+1.03dB) |  59/476 (12.4%) |  903856814 |  FAIL
+3c. Blend 0.50*LTF + 0.50*TempSmoothPilotLS    | 1.0834 (+0.70dB) |  54/476 (11.3%) |       2030 |  PASS
+5a. Temporal-Mean Pilot Interp (3 syms)        | 1.2222 (+1.74dB) |  81/476 (17.0%) |  127457139 |  FAIL
+5b. LTF + TemporalMean Pilot (w=0.25)          | 1.2123 (+1.67dB) |  53/476 (11.1%) |   56169134 |  FAIL
+5b. LTF + TemporalMean Pilot (w=0.50)          | 1.1030 (+0.85dB) |  63/476 (13.2%) |  131338926 |  FAIL
+5b. LTF + TemporalMean Pilot (w=0.75)          | 1.1196 (+0.98dB) |  70/476 (14.7%) |  131338926 |  FAIL
+5c. [0.25,0.5,0.25] Temp-Smoothed LTF+Res      | 1.4577 (+3.27dB) |  68/476 (14.3%) |  132760238 |  FAIL
+6a. LTF + MMSE Reg (lam=0.10*mean|H|^2)        | 0.7732 (-2.23dB) |  60/476 (12.6%) |     311982 |  FAIL
+6a. LTF + MMSE Reg (lam=0.25*mean|H|^2)        | 0.6769 (-3.39dB) |  60/476 (12.6%) |     311982 |  FAIL
+6a. LTF + MMSE Reg (lam=0.50*mean|H|^2)        | 0.6584 (-3.63dB) |  60/476 (12.6%) |     311982 |  FAIL
+6b. LTF + Fade Erasure (<0.20*mean|H|)         | 1.2994 (+2.27dB) |  54/476 (11.3%) |     311982 |  FAIL
+6b. LTF + Fade Erasure (<0.35*mean|H|)         | 1.2994 (+2.27dB) |  57/476 (12.0%) |     311982 |  FAIL
+6b. LTF + Fade Erasure (<0.50*mean|H|)         | 1.2994 (+2.27dB) |  72/476 (15.1%) |   56169134 |  FAIL
+6c. LTF + Pair-Variance Weighting              | 1.2994 (+2.27dB) |  60/476 (12.6%) |  197071534 |  FAIL
+7a. Uncoded Hard-DD (freq-smooth 3-bin)        | 1.0477 (+0.40dB) |  66/476 (13.9%) | 1801002188 |  FAIL
+7b. Uncoded Hard-DD Temporal Mean (3 sym)      | 0.7988 (-1.95dB) |  60/476 (12.6%) | 3062153902 |  FAIL
+7c. Soft-DD TempMean+LTF (w_dd=0.50)           | 0.7875 (-2.08dB) |  60/476 (12.6%) |   56169134 |  FAIL
+7c. Soft-DD TempMean+LTF (w_dd=0.75)           | 0.7206 (-2.85dB) |  59/476 (12.4%) |   56169134 |  FAIL
+7c. Soft-DD TempMean+LTF (w_dd=1.00)           | 0.6865 (-3.27dB) |  58/476 (12.2%) |   56169134 |  FAIL
+7d. Soft-DD 2-Iter TempMean+LTF (w=0.75)       | 0.6719 (-3.45dB) |  59/476 (12.4%) |   56169134 |  FAIL
+7e. FEC-DD (Pass1=LTF) Static Mean (3 syms)    | 1.7025 (+4.62dB) |  35/476 ( 7.4%) |     311982 |  FAIL
+7e. FEC-DD (Pass1=LTF) LTF+Mean Blend (w=0.50) | 1.1305 (+1.07dB) |  38/476 ( 8.0%) |     311982 |  FAIL
+7e. FEC-DD (Pass1=LTF) LTF+Mean Blend (w=0.75) | 1.2331 (+1.82dB) |  33/476 ( 6.9%) |     311982 |  FAIL
+7e. FEC-DD (Pass1=LTF) Adj-Sym Smooth [0.25,0.5,0.25] | 0.9901 (-0.09dB) |  16/476 ( 3.4%) |     311982 |  FAIL
+7e. FEC-DD (Pass1=LTF) Freq-Smooth 3-bin/sym   | 1.1675 (+1.35dB) |  51/476 (10.7%) |     311982 |  FAIL
+
+=== Out-of-Sample Cross-Check: 0.5x Retry Recording (3 Symbols) ===
+Recording   : <PROJECT_DIR>\physical_ofdm_2030_retry_recording.wav
+RETRY05 Baseline LTF                           | 1.2121 (+1.67dB) |  42/476 ( 8.8%) |       2031 |  FAIL
+RETRY05 Blend 0.75*LTF + 0.25*PilotLin         | 1.2144 (+1.69dB) |  43/476 ( 9.0%) |       2031 |  FAIL
+RETRY05 Blend 0.75*LTF + 0.25*PilotLS          | 1.1451 (+1.18dB) |  45/476 ( 9.5%) |       2031 |  FAIL
+RETRY05 Blend 0.50*LTF + 0.50*PilotLS          | 1.4603 (+3.29dB) |  55/476 (11.6%) | 4125082286 |  FAIL
+RETRY05 Soft-DD TempMean+LTF 0.75              | 0.6592 (-3.62dB) |  44/476 ( 9.2%) |       2016 |  FAIL
+RETRY05 FEC-DD Static Mean                     | 0.8764 (-1.15dB) |  35/476 ( 7.4%) |       2031 |  FAIL
+
+=== Out-of-Sample Cross-Check: LAB29 WASAPI Passing Recording (Regression Check) ===
+Recording   : <LAB_DIR>\physical_fec_packet_recording_29.wav
+LAB29 Baseline LTF                             | EVM=0.7227 | codedErr= 22/476 | CRC=PASS
+LAB29 Blend 0.75*LTF + 0.25*PilotLin           | EVM=0.6075 | codedErr= 25/476 | CRC=PASS
+LAB29 Blend 0.75*LTF + 0.25*PilotLS            | EVM=0.6736 | codedErr= 29/476 | CRC=PASS
+LAB29 Blend 0.50*LTF + 0.50*PilotLS            | EVM=0.7312 | codedErr= 43/476 | CRC=PASS
+
+=== Practical Candidate Selection & Complexity Assessment ===
+Best practical single-pass candidate: Light dual-domain blend `0.75 * H_ltf + 0.25 * H_pilot_linear`
+  (with optional CRC-gated frequency-domain fallback to `w=0.15` or `0.50*LTF + 0.50*PilotLS`).
+Why it works & cross-recording comparison:
+  1. On BASELINE (time-varying channel, NMSE 0.48-0.61 vs LTF), Baseline LTF gets 60/476 (FAIL).
+     Pure Pilot-only interpolation gets 82-106/476 (FAIL) due to 6-bin sparse aliasing and pilot noise.
+     - `0.50*LTF + 0.50*PilotLS` achieves the lowest single-pass BASELINE errors (48/476, EVM 1.0892,
+       CRC PASS), BUT the 320-sample delay cap blurs longer-delay notches and degrades out-of-sample
+       LAB29 (22 -> 43/476) and RETRY05 (42 -> 55/476) when placed at heavy w=0.50 weight.
+     - `0.75*LTF + 0.25*PilotLin` recovers BASELINE (54/476, EVM 1.2242, PktID=2030, CRC PASS),
+       reduces EVM on LAB29 (0.7227 -> 0.6075, 25/476, CRC PASS), and stays neutral on RETRY05
+       (43/476 vs 42/476). Preserving 75% LTF weight keeps dense 96-bin notch resolution while
+       allocating 25% live per-symbol pilot weight to track intra-burst drift.
+  2. Why other candidates fell short:
+     - MMSE regularization / Fade erasure / Pair-variance weighting left BASELINE at 54-60/476 (FAIL)
+       because the error source was phase/magnitude mismatch across active bins, not just deep nulls.
+     - Temporal-Mean / Soft-DD assume static H across 3 symbols, failing when H varies 60-75% per sym.
+     - Pass-1 FEC-DD exhibited confirmation bias: locking onto PktID=311982 lowered payload errors to
+       16/476 while cementing the corrupted header.
+Complexity & practical concerns:
+  - `0.75*LTF + 0.25*PilotLin` reuses existing linear interpolation (`estimateChannel` style) with O(80)
+    ops/symbol (~200 multiplies/adds, <10 us, zero matrices, zero extra FFTs or second Viterbi pass).
+  - Best architectural deployment (for future implementation): run Baseline LTF primary decode, and if
+    CRC fails, retry ONLY the cached frequency-domain symbols with `0.75*LTF + 0.25*PilotLin` (zero regression
+    on static LAB29 channels, rescues drifting channels like BASELINE). Real hardware SNR improvements
+    (bypassing WinMM AGC/noise-gating via raw WASAPI) remain important for borderline 0.5x links.

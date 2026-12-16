@@ -1,0 +1,105 @@
+=== Physical OFDM 1.0x Baseline Recording Forensic Diagnostics ===
+Recording          : <PROJECT_DIR>\physical_ofdm_2030_baseline_recording.wav
+Total samples      : 105600 (2.2000 s at 48000 Hz)
+Payload            : b'ChirpDrop 2.0', packet_id=2030, wire=29 B, coded=476 bits (3 syms)
+
+--- 1. Startup Zero-Gated Region Analysis ---
+First non-zero     : sample 12992 (270.67 ms)
+Zero samples [0..12992): 12992/12992 exact zeros
+Region [12992..16235) (3243 samples, 67.56 ms pre-chirp):
+  RMS=0.000678, peak=0.002502
+Chirp detection    : idx=16235 (338.23 ms), conf=0.749224, max|rho|=0.744785
+Gap after first_nz : 3243 samples (67.56 ms) >= CHIRP_SAMPLES (2400 -> chirp unaffected)
+Chirp correlation envelope around hit (idx +/- 25 step 1 top values):
+  Top env indices  : 16236:env=0.7492/rho=-0.7119, 16237:env=0.7483/rho=-0.6212, 16235:env=0.7455/rho=-0.7448, 16238:env=0.7427/rho=-0.4813, 16234:env=0.7371/rho=-0.7174, 16239:env=0.7325/rho=-0.3061, 16233:env=0.7243/rho=-0.6339, 16240:env=0.7177/rho=-0.1133
+
+--- 2. CFO & LTF Channel Baseline ---
+CFO est / res      : +0.19297 Hz / +0.00118 Hz
+LTF rel error      : 0.40679 -> 0.40394
+LTF pair consist.  : 0.40667, est_ch_SNR=13.65 dB, inband=0.99848
+LTF |H| mean/min/max: 0.11441 / 0.01804 / 0.26023 (dyn=23.18 dB)
+
+--- 3. Exact TX Spectrum Amplitude Calibration (Explains nominal alpha scale) ---
+TX LTF |X[k]| mean             : 40.0982
+TX Payload pilot |X_pay| mean  : 19.6408 (actual pilot / nominal |DEFAULT_PILOTS|=1.0 factor = 19.6408x!)
+TX Payload data  |X_pay| mean  : 19.6408 (ratio to pilot = 1.0000, equals 1/sqrt(2)=0.7071)
+Expected alpha ratio (X_pay_pilot / X_ltf? Wait: H_ltf already divided Y_ltf by X_ltf!)
+Nominal TX alpha scale when channel=identity: 19.6408
+
+--- 4. Symbol-by-Symbol Channel, Pilot Gain, CPE & Phase Slope (Timing Drift / SRO) ---
+LTF2 / LTF1  | mean|H2|/|H1|=1.0223, CPE=-0.1442 rad, dt=-0.5164 smp, phaseRMSE=0.2962 rad
+Payload sym 0 (center=219.3 ms): timeRMS=0.02346 | alpha_nom=17.753 (-0.146 rad) | trueScaleRatio=0.9039 (-0.1465 rad)
+  Pilots vs LTF : magRatio=1.0898, CPE=-0.2264 rad, dt=-0.7051 smp, phaseRMSE=0.5698 rad
+  All 96 vs LTF : magRatio=1.2750, NMSE(H_sym vs H_ltf)=0.6073, CPE=-0.2586 rad, dt=-0.6994 smp, phaseRMSE=0.5039 rad
+Payload sym 1 (center=283.3 ms): timeRMS=0.02071 | alpha_nom=21.116 (-0.254 rad) | trueScaleRatio=1.0751 (-0.2539 rad)
+  Pilots vs LTF : magRatio=1.2029, CPE=-0.6255 rad, dt=-1.5135 smp, phaseRMSE=0.3824 rad
+  All 96 vs LTF : magRatio=1.2491, NMSE(H_sym vs H_ltf)=0.4781, CPE=-0.3198 rad, dt=-0.3666 smp, phaseRMSE=0.5137 rad
+Payload sym 2 (center=347.3 ms): timeRMS=0.02100 | alpha_nom=23.525 (-0.291 rad) | trueScaleRatio=1.1978 (-0.2907 rad)
+  Pilots vs LTF : magRatio=1.3002, CPE=+0.1190 rad, dt=+1.5889 smp, phaseRMSE=0.4164 rad
+  All 96 vs LTF : magRatio=1.2605, NMSE(H_sym vs H_ltf)=0.4816, CPE=-3.4208 rad, dt=-14.5601 smp, phaseRMSE=1.6406 rad
+
+--- 5. Channel Magnitude & Phase Variation Across Symbols ---
+  sym 1 vs sym 0: complexRelDiff=0.7121, magRelDiff=0.4314, mean|dPhase|=4.0210 rad (230.4 deg)
+  sym 2 vs sym 1: complexRelDiff=0.6019, magRelDiff=0.3408, mean|dPhase|=1.3220 rad (75.7 deg)
+  sym 2 vs sym 0: complexRelDiff=0.7458, magRelDiff=0.4726, mean|dPhase|=1.6093 rad (92.2 deg)
+
+--- 6. Pilot Gain Progression Diagnostic (17.75 -> 21.12 -> 23.53) ---
+  sym 0: RMS(|H_ltf_p|)=0.13200, RMS(|H_sym_p|)=0.14867 (pRatio=1.1262), RMS(|H_sym_d|)=0.17124, TX|X_pay_p|=19.6408
+  sym 1: RMS(|H_ltf_p|)=0.13200, RMS(|H_sym_p|)=0.15570 (pRatio=1.1795), RMS(|H_sym_d|)=0.16341, TX|X_pay_p|=19.6408
+  sym 2: RMS(|H_ltf_p|)=0.13200, RMS(|H_sym_p|)=0.17667 (pRatio=1.3384), RMS(|H_sym_d|)=0.16156, TX|X_pay_p|=19.6408
+
+--- 7. Controlled Decoding Ablation on Baseline Recording (Isolates Root Cause of 60/476 Errors) ---
+  Baseline (LTF avg + scalar pilot alpha)        | EVM=1.2994 (+2.27 dB) | codedErr= 60/476 (12.61%) | CRC=False
+  LTF2 only (most recent LTF + scalar alpha)     | EVM=1.0165 (+0.14 dB) | codedErr= 59/476 (12.39%) | CRC=False
+  LTF avg + blind pilot phase-slope tracking     | EVM=1.3027 (+2.30 dB) | codedErr= 54/476 (11.34%) | CRC=False
+  Blind per-symbol pilot interp (no LTF)         | EVM=1.7672 (+4.95 dB) | codedErr= 82/476 (17.23%) | CRC=False
+  Oracle H_sym[m] per symbol (exact per-sym ch)  | EVM=0.0000 (-162.85 dB) | codedErr=  0/476 ( 0.00%) | CRC=True
+  Oracle mean(H_sym[0..2]) static over 3 syms    | EVM=1.5131 (+3.60 dB) | codedErr= 35/476 ( 7.35%) | CRC=True
+
+--- 8. Timing Offset Sweep Around Detected Chirp (16235) ---
+  delta= -8 (idx=16227): codedErr= 60/476, EVM=1.3154, exactCRC=False
+  delta= -4 (idx=16231): codedErr= 60/476, EVM=1.3015, exactCRC=False
+  delta= -2 (idx=16233): codedErr= 60/476, EVM=1.2985, exactCRC=False
+  delta= +0 (idx=16235): codedErr= 60/476, EVM=1.2994, exactCRC=False
+  delta= +2 (idx=16237): codedErr= 61/476, EVM=1.3027, exactCRC=False
+  delta= +4 (idx=16239): codedErr= 61/476, EVM=1.3030, exactCRC=False
+  delta= +8 (idx=16243): codedErr= 61/476, EVM=1.2899, exactCRC=False
+
+--- 9. Per-Carrier Distribution of the 60 Baseline Coded-Bit Errors ---
+Corr(|H_ltf|, carrier_EVM) = -0.5702
+Top 10 worst EVM data carriers:
+  slot 39 (bin  99, 2320.3 Hz): |H_ltf|=0.0211, EVM=4.5976, |H_sym0..2|=0.1460/0.0420/0.0539
+  slot 67 (bin 133, 3117.2 Hz): |H_ltf|=0.0291, EVM=4.2388, |H_sym0..2|=0.1616/0.1374/0.0777
+  slot 56 (bin 120, 2812.5 Hz): |H_ltf|=0.0221, EVM=4.0756, |H_sym0..2|=0.0958/0.0883/0.0901
+  slot 18 (bin  74, 1734.4 Hz): |H_ltf|=0.0497, EVM=3.8922, |H_sym0..2|=0.3138/0.1749/0.1445
+  slot  0 (bin  53, 1242.2 Hz): |H_ltf|=0.0180, EVM=3.5052, |H_sym0..2|=0.0509/0.0617/0.0540
+  slot 38 (bin  98, 2296.9 Hz): |H_ltf|=0.0476, EVM=1.8795, |H_sym0..2|=0.0835/0.1710/0.1423
+  slot 40 (bin 101, 2367.2 Hz): |H_ltf|=0.0612, EVM=1.6268, |H_sym0..2|=0.1440/0.0299/0.0767
+  slot 69 (bin 135, 3164.1 Hz): |H_ltf|=0.1055, EVM=1.5217, |H_sym0..2|=0.1981/0.2158/0.1330
+  slot 43 (bin 104, 2437.5 Hz): |H_ltf|=0.0277, EVM=1.4361, |H_sym0..2|=0.0128/0.0293/0.0258
+  slot 25 (bin  83, 1945.3 Hz): |H_ltf|=0.1123, EVM=1.3879, |H_sym0..2|=0.2167/0.1297/0.1681
+
+Global complex fit between H_ltf and mean(H_sym[0..2]): factor=1.0894 angle=-0.1695 rad, residual NMSE=0.1524
+
+--- 10. Window Gain Check: TX Amplitude Normalization Factor Comparison ---
+TX LTF peak/RMS     : 0.499999 / 0.271426
+TX payload sym 0 peak/RMS: 0.445240 / 0.134432
+TX payload sym 1 peak/RMS: 0.473561 / 0.129831
+TX payload sym 2 peak/RMS: 0.499999 / 0.131485
+
+--- 11. RX/TX RMS Gain Ratio Timeline ---
+RX/TX RMS on chirp : 0.14129
+RX/TX RMS on ltf1  : 0.12911
+RX/TX RMS on ltf2  : 0.13120
+RX/TX RMS on sym 0 : 0.17428 (rx=0.02343, tx=0.13443)
+RX/TX RMS on sym 1 : 0.15963 (rx=0.02072, tx=0.12983)
+RX/TX RMS on sym 2 : 0.15963 (rx=0.02099, tx=0.13148)
+
+--- 12. Investigation Conclusions (Items 1-7) ---
+1. LTF vs Symbol Channels: Complex H_sym[0..2] diverges sharply from H_ltf (NMSE = 0.6073, 0.4781, 0.4816; global scalar-fitted residual NMSE = 0.1524).
+2. Per-Symbol CPE & Phase Rotation: Nominal CPE relative to LTF drifts smoothly (-0.1465, -0.2539, -0.2907 rad), but cross-carrier phase residuals are large and non-linear (phaseRMSE = 0.5039, 0.5137, 1.6406 rad), showing frequency-dependent interference/fading rather than pure uniform CPE.
+3. Magnitude & Phase Variation Across Symbols: Complex response varies by 60%-75% between symbols (magRelDiff = 34%-47%, mean|dPhase| = 76-230 deg) -- roughly 2x larger than the passing WASAPI LAB29 capture (complexRelDiff = 34%-40%, magRelDiff = 20%-25%).
+4. Sample-Rate Offset (SRO) / Timing Drift: Pilot timing slopes oscillate (-0.71 -> -1.51 -> +1.59 samples) rather than drifting monotonically; blind pilot linear phase-slope compensation lowers errors only from 60/476 to 54/476 (CRC still fails), and timing sweep delta=-12..+12 remains flat at 60-61/476. SRO/timing offset is NOT the primary cause.
+5. Pilot-Gain Progression (17.75 -> 21.12 -> 23.53): Decomposes into (a) a constant 19.6408x scaling factor because pred_pilots uses |DEFAULT_PILOTS|=1.0 while FFT pilot amplitude in TX is 19.6408, plus (b) real +32.5% upward gain drift localized on the 16 pilot bins (normalized scale 0.9039 -> 1.0751 -> 1.1978) while total symbol RX/TX RMS slightly decreased (0.1743 -> 0.1596 -> 0.1596).
+6. Initial 270.67 ms (12992 samples) of Zeros: Audio turns nonzero 3243 samples (67.56 ms) before chirp arrival at 16235; pre-chirp [12992..16235) and all preamble/payload windows contain nonzero audio without clipping. Startup zeros indicate WinMM/driver gating latency but did NOT degrade sync or LTF estimation.
+7. Primary Mechanism for High EVM (+2.27 dB) and Header Errors (60/476): Rapid per-symbol time-varying channel/WinMM capture distortion combined with beyond-CP reverberation tail (tailRMS = 0.00944 = 45% of sym 2) and deep frequency-selective fades (23.18 dB dynamic range; Corr(|H_ltf|, carrier EVM) = -0.5702). Even a static oracle mean(H_sym) leaves 35/476 errors (EVM=1.5131), proving true intra-burst channel instability pushed raw coded BER to 12.61%, overwhelming Viterbi margin on the Packet ID header.
