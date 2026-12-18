@@ -10,7 +10,7 @@ import '../services/attachment_picker.dart';
 import '../services/audio_device_selection.dart';
 import '../services/chat/chat_history_store.dart';
 import '../services/ggwave/acoustic_text_controller.dart';
-import '../services/profile/user_profile_service.dart';
+import '../services/profile/profile.dart';
 import '../services/security/offline_pairing_service.dart';
 import '../services/transfer/acoustic_receive_controller.dart';
 import '../services/transfer/acoustic_send_controller.dart';
@@ -42,6 +42,7 @@ class ChatScreen extends StatefulWidget {
     this.historyStore,
     this.securitySession,
     this.userProfileStore,
+    this.contactBookStore,
     this.isPeerConnected = false,
     this.initialMessages,
     this.onSecuritySessionChanged,
@@ -65,6 +66,7 @@ class ChatScreen extends StatefulWidget {
   final ChatHistoryStore? historyStore;
   final PeerSecuritySession? securitySession;
   final UserProfileStore? userProfileStore;
+  final ContactBookStore? contactBookStore;
   final bool isPeerConnected;
   final List<ChatMessage>? initialMessages;
   final ValueChanged<PeerSecuritySession?>? onSecuritySessionChanged;
@@ -92,8 +94,12 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _ownsTextController = false;
   OfflinePairingManager? _ownedPairingManager;
   PeerSecuritySession? _securitySession;
+  late ContactBookStore _contactBookStore;
+  bool _ownsContactBookStore = false;
 
   StreamSubscription<AcousticReceivedTextEvent>? _textRxSub;
+  StreamSubscription<AcousticReceivedContactCardEvent>? _contactCardRxSub;
+  StreamSubscription<AcousticReceivedReactionEvent>? _reactionRxSub;
   bool _wasListeningText = false;
   bool _wasSendingFile = false;
   bool _recordedSendOutcome = false;
@@ -109,9 +115,26 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _initThreadState();
+    _initContactBookStore();
     _setupControllers();
     _composerController.addListener(_onComposerTextChanged);
     _restoreTrustedPeerSession();
+  }
+
+  void _initContactBookStore() {
+    _contactBookStore =
+        widget.contactBookStore ?? ContactBookStore(inMemoryOnly: true);
+    _ownsContactBookStore = widget.contactBookStore == null;
+    _contactBookStore.addListener(_onContactBookChanged);
+    if (!_contactBookStore.isInitialized) {
+      unawaited(_contactBookStore.initialize());
+    }
+  }
+
+  void _onContactBookChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   OfflinePairingManager get _effectivePairingManager =>
@@ -215,6 +238,12 @@ class _ChatScreenState extends State<ChatScreen> {
     _wasListeningText = _textController.isListening;
     _wasSendingFile = _sendController.isBusy;
     _textRxSub = _textController.receivedMessages.listen(_onIncomingAcousticText);
+    _contactCardRxSub = _textController.receivedContactCards.listen(
+      _onIncomingContactCard,
+    );
+    _reactionRxSub = _textController.receivedReactions.listen(
+      _onIncomingReaction,
+    );
 
     _lastSeenCompletedFileCount =
         widget.receiveController?.completedFiles.length ?? 0;
@@ -240,6 +269,13 @@ class _ChatScreenState extends State<ChatScreen> {
     if (oldWidget.userProfileStore != widget.userProfileStore) {
       oldWidget.userProfileStore?.removeListener(_onProfileStoreChanged);
       widget.userProfileStore?.addListener(_onProfileStoreChanged);
+    }
+    if (oldWidget.contactBookStore != widget.contactBookStore) {
+      _contactBookStore.removeListener(_onContactBookChanged);
+      if (_ownsContactBookStore) {
+        _contactBookStore.dispose();
+      }
+      _initContactBookStore();
     }
     if (oldWidget.deviceSelection != widget.deviceSelection) {
       oldWidget.deviceSelection?.removeListener(_onDeviceSelectionChanged);
@@ -278,11 +314,17 @@ class _ChatScreenState extends State<ChatScreen> {
     _composerController.dispose();
     _scrollController.dispose();
     _textRxSub?.cancel();
+    _contactCardRxSub?.cancel();
+    _reactionRxSub?.cancel();
     _sendController.removeListener(_onSendControllerChanged);
     _textController.removeListener(_onTextControllerChanged);
     widget.receiveController?.removeListener(_onReceiveControllerChanged);
     widget.historyStore?.removeListener(_onHistoryStoreChanged);
     widget.userProfileStore?.removeListener(_onProfileStoreChanged);
+    _contactBookStore.removeListener(_onContactBookChanged);
+    if (_ownsContactBookStore) {
+      _contactBookStore.dispose();
+    }
     widget.deviceSelection?.removeListener(_onDeviceSelectionChanged);
     _discardPendingAttachment();
     if (_ownsSendController) {
@@ -326,6 +368,7 @@ class _ChatScreenState extends State<ChatScreen> {
         localFilePath: _pendingAttachment?.path,
         previewBytes: _pendingPreviewBytes,
         isEncrypted: _sendController.securitySession != null,
+        protocolMessageKey: _sendController.protocolMessageKey,
       );
       _pendingAttachment = null;
       _pendingPreviewBytes = null;
@@ -457,6 +500,7 @@ class _ChatScreenState extends State<ChatScreen> {
       text: event.text,
       isEncrypted: _textController.isEncrypted,
       timestampEpochMs: event.receivedAt.millisecondsSinceEpoch,
+      protocolMessageKey: event.protocolMessageKey,
     );
     setState(() {
       if (!_messages.any((m) => m.id == incomingMsg.id)) {
@@ -514,6 +558,222 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _onIncomingContactCard(AcousticReceivedContactCardEvent event) {
+    if (!mounted) return;
+    final session = _securitySession;
+    if (!_textController.isEncrypted ||
+        session == null ||
+        !session.record.isVerified) {
+      return;
+    }
+    final incomingMsg = ChatMessage(
+      id: 'rx_card_${event.receivedAt.microsecondsSinceEpoch}',
+      isSent: false,
+      timeLabel: ChatHistoryStore.formatTimeLabel(event.receivedAt),
+      deliveryState: MessageDeliveryState.verified,
+      contactCard: ChatContactCardData.fromPayload(event.contactCard),
+      isEncrypted: true,
+      timestampEpochMs: event.receivedAt.millisecondsSinceEpoch,
+      protocolMessageKey: event.protocolMessageKey,
+    );
+    setState(() {
+      if (!_messages.any((m) => m.id == incomingMsg.id)) {
+        _messages.add(incomingMsg);
+      }
+    });
+    unawaited(
+      _persistMessage(
+        incomingMsg,
+        incrementUnread: false,
+        timestamp: event.receivedAt,
+      ),
+    );
+    _scrollToBottom();
+  }
+
+  void _onIncomingReaction(AcousticReceivedReactionEvent event) {
+    if (!mounted) return;
+    final session = _securitySession;
+    if (!_textController.isEncrypted ||
+        session == null ||
+        !session.record.isVerified) {
+      return;
+    }
+    final idx = _messages.indexWhere(
+      (m) => m.protocolMessageKey == event.targetProtocolMessageKey,
+    );
+    if (idx < 0) return;
+
+    final target = _messages[idx];
+    final updated = target.withReaction(
+      participant: ChatMessage.reactionActorPeer,
+      emoji: event.emoji,
+    );
+    setState(() {
+      _messages[idx] = updated;
+    });
+    unawaited(
+      widget.historyStore?.updateMessageReaction(
+        widget.conversation.id,
+        target.id,
+        participant: ChatMessage.reactionActorPeer,
+        emoji: event.emoji,
+      ),
+    );
+  }
+
+  Future<void> _toggleLocalReaction(ChatMessage msg, String emoji) async {
+    final session = _securitySession;
+    if (session == null || !session.record.isVerified) {
+      _showSnackBar('Pair and verify SAS before sending message reactions.');
+      return;
+    }
+    final key = msg.protocolMessageKey;
+    if (key == null || key.isEmpty) {
+      return;
+    }
+    if (_textController.isSending || _sendController.isBusy) {
+      _showSnackBar('Wait for the active acoustic transmission to finish.');
+      return;
+    }
+
+    if (widget.deviceSelection != null) {
+      _textController.inputDeviceId = widget.deviceSelection!.inputDeviceId;
+      _textController.outputDeviceId = widget.deviceSelection!.outputDeviceId;
+    }
+
+    final nextEmoji = msg.localReaction == emoji ? null : emoji;
+    final result = await _textController.sendReaction(
+      protocolMessageKey: key,
+      emoji: nextEmoji,
+    );
+    if (!mounted) return;
+
+    if (result.succeeded) {
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == msg.id);
+        if (idx >= 0) {
+          _messages[idx] = _messages[idx].withReaction(
+            participant: ChatMessage.reactionActorLocal,
+            emoji: nextEmoji,
+          );
+        }
+      });
+      await widget.historyStore?.updateMessageReaction(
+        widget.conversation.id,
+        msg.id,
+        participant: ChatMessage.reactionActorLocal,
+        emoji: nextEmoji,
+      );
+    } else if (result.errorMessage != null) {
+      _showSnackBar(result.errorMessage!);
+    }
+  }
+
+  Future<void> _saveOrUpdateContactFromMessage(ChatContactCardData card) async {
+    final existedBefore = _contactBookStore.findByChirpDropId(card.chirpDropId);
+    final saved = await _contactBookStore.upsertFromPayload(
+      card.toPayload(),
+      sourcePairId: _securitySession?.pairId,
+    );
+    if (!mounted) return;
+    _showSnackBar(
+      existedBefore != null
+          ? 'Updated saved contact: ${saved.displayName}'
+          : 'Saved contact: ${saved.displayName}',
+    );
+  }
+
+  Future<void> _shareContactCardWithPeer() async {
+    final session = _securitySession;
+    if (session == null || !session.record.isVerified) {
+      _showSnackBar(
+        'Pair and verify SAS before sharing your contact card.',
+      );
+      return;
+    }
+    if (_textController.isSending || _sendController.isBusy) {
+      _showSnackBar('Wait for the active acoustic transmission to finish.');
+      return;
+    }
+    final profileStore = widget.userProfileStore;
+    if (profileStore == null) {
+      _showSnackBar('Local profile store is unavailable.');
+      return;
+    }
+    await profileStore.initialize();
+    if (!mounted) return;
+
+    if (widget.deviceSelection != null) {
+      _textController.inputDeviceId = widget.deviceSelection!.inputDeviceId;
+      _textController.outputDeviceId = widget.deviceSelection!.outputDeviceId;
+    }
+
+    final payload = ContactCardPayload.fromProfile(profileStore.profile);
+    final now = DateTime.now();
+    final messageId = 'tx_card_${now.microsecondsSinceEpoch}';
+    final pendingMessage = ChatMessage(
+      id: messageId,
+      isSent: true,
+      timeLabel: ChatHistoryStore.formatTimeLabel(now),
+      deliveryState: MessageDeliveryState.sending,
+      contactCard: ChatContactCardData.fromPayload(payload),
+      isEncrypted: true,
+      timestampEpochMs: now.millisecondsSinceEpoch,
+    );
+
+    setState(() {
+      _showAttachmentTray = false;
+      _messages.add(pendingMessage);
+    });
+    await _persistMessage(pendingMessage, timestamp: now);
+    _scrollToBottom();
+
+    final result = await _textController.sendContactCard(payload);
+    if (!mounted) return;
+
+    if (result.succeeded) {
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == messageId);
+        if (idx >= 0) {
+          _messages[idx] = _messages[idx].copyWith(
+            deliveryState: MessageDeliveryState.sent,
+            protocolMessageKey: result.protocolMessageKey,
+            clearFailureReason: true,
+          );
+        }
+      });
+      await widget.historyStore?.updateMessageDelivery(
+        widget.conversation.id,
+        messageId,
+        MessageDeliveryState.sent,
+        protocolMessageKey: result.protocolMessageKey,
+      );
+      widget.onConversationUpdated?.call();
+      _showSnackBar('Shared contact card to ${session.record.peerName}');
+    } else {
+      final reason =
+          result.errorMessage ?? 'Contact card transmission failed.';
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == messageId);
+        if (idx >= 0) {
+          _messages[idx] = _messages[idx].copyWith(
+            deliveryState: MessageDeliveryState.failed,
+            failureReason: reason,
+          );
+        }
+      });
+      await widget.historyStore?.updateMessageDelivery(
+        widget.conversation.id,
+        messageId,
+        MessageDeliveryState.failed,
+        failureReason: reason,
+      );
+      widget.onConversationUpdated?.call();
+      _showSnackBar(reason);
+    }
+  }
+
   void _onReceiveControllerChanged() {
     final rx = widget.receiveController;
     if (!mounted || rx == null) return;
@@ -540,6 +800,7 @@ class _ChatScreenState extends State<ChatScreen> {
         deliveryState: MessageDeliveryState.verified,
         isEncrypted: rx.isEncrypted,
         timestampEpochMs: rec.completedAtUtc.millisecondsSinceEpoch,
+        protocolMessageKey: rec.protocolMessageKey,
         attachment: ChatAttachment(
           fileName: rec.fileName,
           sizeLabel: formatByteSizeLabel(rec.totalBytes),
@@ -623,6 +884,7 @@ class _ChatScreenState extends State<ChatScreen> {
     String? localFilePath,
     Uint8List? previewBytes,
     bool isEncrypted = false,
+    String? protocolMessageKey,
   }) {
     if (!mounted) return;
     final now = DateTime.now();
@@ -634,6 +896,7 @@ class _ChatScreenState extends State<ChatScreen> {
       deliveryState: MessageDeliveryState.verified,
       isEncrypted: isEncrypted,
       timestampEpochMs: now.millisecondsSinceEpoch,
+      protocolMessageKey: protocolMessageKey,
       attachment: ChatAttachment(
         fileName: fileName,
         sizeLabel: formatByteSizeLabel(totalBytes),
@@ -727,6 +990,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (idx >= 0) {
           _messages[idx] = _messages[idx].copyWith(
             deliveryState: MessageDeliveryState.sent,
+            protocolMessageKey: result.protocolMessageKey,
             clearFailureReason: true,
           );
         }
@@ -735,6 +999,7 @@ class _ChatScreenState extends State<ChatScreen> {
         widget.conversation.id,
         messageId,
         MessageDeliveryState.sent,
+        protocolMessageKey: result.protocolMessageKey,
       );
       widget.onConversationUpdated?.call();
     } else {
@@ -1182,13 +1447,40 @@ class _ChatScreenState extends State<ChatScreen> {
                           itemCount: _messages.length,
                           itemBuilder: (context, index) {
                             final msg = _messages[index];
+                            final savedContact =
+                                msg.contactCard != null
+                                    ? _contactBookStore.findByChirpDropId(
+                                      msg.contactCard!.chirpDropId,
+                                    )
+                                    : null;
+                            final canReact =
+                                _securitySession != null &&
+                                _securitySession!.record.isVerified &&
+                                msg.protocolMessageKey != null &&
+                                msg.protocolMessageKey!.isNotEmpty;
                             return ChatMessageBubble(
                               message: msg,
+                              savedContact: savedContact,
+                              onSelectReaction:
+                                  canReact
+                                      ? (emoji) => unawaited(
+                                        _toggleLocalReaction(msg, emoji),
+                                      )
+                                      : null,
+                              onSaveContact:
+                                  msg.contactCard != null && !msg.isSent
+                                      ? () => unawaited(
+                                        _saveOrUpdateContactFromMessage(
+                                          msg.contactCard!,
+                                        ),
+                                      )
+                                      : null,
                               onRetry:
                                   msg.isSent &&
                                           msg.deliveryState ==
                                               MessageDeliveryState.failed &&
-                                          !msg.hasFilePayload
+                                          !msg.hasFilePayload &&
+                                          msg.contactCard == null
                                       ? () => _retryTextMessage(msg)
                                       : null,
                             );
@@ -1227,6 +1519,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     () => _pickAttachmentPreview(AttachmentPickSource.gallery),
                 onPickDocumentFile:
                     () => _pickAttachmentPreview(AttachmentPickSource.document),
+                onShareContactCard:
+                    (_securitySession != null &&
+                            _securitySession!.record.isVerified)
+                        ? () => unawaited(_shareContactCardWithPeer())
+                        : null,
                 pendingAttachmentPreview: _buildPendingAttachmentPreviewCard(),
                 isSendingRealFile:
                     _sendController.isBusy || _isPickingAttachment,

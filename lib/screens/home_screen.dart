@@ -11,7 +11,7 @@ import '../services/audio_device_selection.dart';
 import '../services/chat/chat_history_store.dart';
 import '../services/discovery/acoustic_discovery_service.dart';
 import '../services/ggwave/acoustic_text_controller.dart';
-import '../services/profile/user_profile_service.dart';
+import '../services/profile/profile.dart';
 import '../services/security/automatic_pairing_service.dart';
 import '../services/security/offline_pairing_service.dart';
 import '../services/transfer/acoustic_receive_controller.dart';
@@ -42,6 +42,7 @@ class HomeScreen extends StatefulWidget {
     this.receiveController,
     this.initialLocalProfile,
     this.userProfileStore,
+    this.contactBookStore,
     this.attachmentPicker,
   });
 
@@ -53,6 +54,7 @@ class HomeScreen extends StatefulWidget {
   final AcousticReceiveController? receiveController;
   final LocalProfile? initialLocalProfile;
   final UserProfileStore? userProfileStore;
+  final ContactBookStore? contactBookStore;
   final Future<PickedAttachment?> Function(AttachmentPickSource source)?
   attachmentPicker;
 
@@ -73,6 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late OfflinePairingManager _pairingManager;
   late ChatHistoryStore _historyStore;
   late UserProfileStore _profileStore;
+  late ContactBookStore _contactBookStore;
   late AudioDeviceSelection _deviceSelection;
   late AcousticSendController _sendController;
   late AcousticReceiveController _receiveController;
@@ -86,6 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _profileErrorMessage;
 
   bool _ownsProfileStore = false;
+  bool _ownsContactBookStore = false;
   bool _ownsDeviceSelection = false;
   bool _ownsSendController = false;
   bool _ownsReceiveController = false;
@@ -108,6 +112,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _historyStore = widget.historyStore ?? ChatHistoryStore();
     _profileStore = widget.userProfileStore ?? UserProfileStore();
     _ownsProfileStore = widget.userProfileStore == null;
+    _contactBookStore = widget.contactBookStore ?? ContactBookStore();
+    _ownsContactBookStore = widget.contactBookStore == null;
     if (widget.initialLocalProfile == null && _profileStore.isInitialized) {
       _localProfile = _buildLocalProfileFromStore();
     }
@@ -207,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await _pairingManager.initialize();
       await _profileStore.initialize();
+      await _contactBookStore.initialize();
       if (widget.initialLocalProfile == null) {
         _localProfile = _buildLocalProfileFromStore();
       }
@@ -561,6 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _historyStore.removeListener(_onControllerChanged);
     _profileStore.removeListener(_onProfileStoreChanged);
     if (_ownsProfileStore) _profileStore.dispose();
+    if (_ownsContactBookStore) _contactBookStore.dispose();
     if (_ownsDiscoveryService) _discoveryService.dispose();
     if (_ownsSendController) _sendController.dispose();
     if (_ownsReceiveController) {
@@ -1043,6 +1051,7 @@ class _HomeScreenState extends State<HomeScreen> {
               pairingManager: _pairingManager,
               historyStore: _historyStore,
               userProfileStore: _profileStore,
+              contactBookStore: _contactBookStore,
               isPeerConnected:
                   conversation.isOnline ||
                   (conversation.pairId != null &&
@@ -1202,6 +1211,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           pairingManager: _pairingManager,
                           historyStore: _historyStore,
                           userProfileStore: _profileStore,
+                          contactBookStore: _contactBookStore,
                           isPeerConnected:
                               selectedConversation.isOnline ||
                               (selectedConversation.pairId != null &&
@@ -1381,6 +1391,7 @@ class _HomeScreenState extends State<HomeScreen> {
         pairingCoordinator: _automaticPairing,
         connectedPairIds: _automaticPairing.connectedPairIds,
         peerProfiles: _profileStore.peerProfiles,
+        contactBookStore: _contactBookStore,
         onOpenPeerChat: _openConversationFromTrustedPeer,
         onReconnectPeer: _reconnectTrustedPeer,
         onDisconnectPeer: _disconnectTrustedPeer,

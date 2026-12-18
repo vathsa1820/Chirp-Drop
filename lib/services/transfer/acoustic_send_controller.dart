@@ -13,6 +13,7 @@ import '../live_ofdm_receiver_coordinator.dart';
 import '../modem/ofdm_config.dart';
 import '../modem/ofdm_integrated_modem.dart';
 import '../security/chirp_crypto.dart';
+import '../security/encrypted_packet_codec.dart';
 import '../security/offline_pairing_service.dart';
 import 'adaptive_chunk_selector.dart';
 import 'file_transfer_codec.dart';
@@ -196,6 +197,8 @@ class AcousticSendController extends ChangeNotifier {
   bool _isResuming = false;
   int _resumedBaselineBytes = 0;
   String? _sha256Hex;
+  String? _sessionSaltHex;
+  String? _protocolMessageKey;
   String? _errorMessage;
   double _encodingDurationMs = 0.0;
   double _acousticPlaybackSeconds = 0.0;
@@ -258,6 +261,8 @@ class AcousticSendController extends ChangeNotifier {
   bool get metaAcknowledged => _metaAcknowledged;
   bool get receiverSha256Confirmed => _receiverSha256Confirmed;
   String? get sha256Hex => _sha256Hex;
+  String? get sessionSaltHex => _sessionSaltHex;
+  String? get protocolMessageKey => _protocolMessageKey;
   String? get errorMessage => _errorMessage;
   double get encodingDurationMs => _encodingDurationMs;
   double get acousticPlaybackSeconds => _acousticPlaybackSeconds;
@@ -454,6 +459,8 @@ class AcousticSendController extends ChangeNotifier {
     _fileName = null;
     _sourcePath = null;
     _activeFileId = null;
+    _sessionSaltHex = null;
+    _protocolMessageKey = null;
     _bytesTransmitted = 0;
     _bytesConfirmed = 0;
     _totalBytes = 0;
@@ -522,6 +529,8 @@ class AcousticSendController extends ChangeNotifier {
       ..stop()
       ..reset();
     _sha256Hex = sha256Hex;
+    _sessionSaltHex = null;
+    _protocolMessageKey = null;
     _statusMessage = statusMessage;
     _notifySafely();
   }
@@ -554,6 +563,14 @@ class AcousticSendController extends ChangeNotifier {
     _activeSenderSession = sender;
     _fileName = sender.metadata.fileName;
     _activeFileId = sender.metadata.fileId;
+    final salt = sender.encryptionContext?.sessionSalt;
+    if (salt != null && salt.length >= 8) {
+      _sessionSaltHex = ProtocolMessageKey.saltBytesToHex(salt);
+      _protocolMessageKey = ProtocolMessageKey.fileFromSaltBytes(salt);
+    } else {
+      _sessionSaltHex = null;
+      _protocolMessageKey = null;
+    }
     _totalChunks = sender.metadata.chunkCount;
     try {
       senderResumeStore?.saveOutgoingMetadata(

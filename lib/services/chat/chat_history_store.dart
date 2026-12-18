@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../models/chat_models.dart';
 import '../../models/home_models.dart';
 import '../attachment_picker.dart';
+import '../profile/user_profile_service.dart';
 import '../security/offline_pairing_service.dart';
+import 'reaction_codec.dart';
 
 /// Persists non-secret local messaging conversations and message timelines
 /// (display names, timestamps, ChirpText transcripts, and verified file metadata)
@@ -367,6 +369,13 @@ class ChatHistoryStore extends ChangeNotifier {
   }
 
   static String _previewTextForMessage(ChatMessage message) {
+    if (message.contactCard != null) {
+      final verb = switch (message.deliveryState) {
+        MessageDeliveryState.failed => 'Failed to share contact',
+        _ => message.isSent ? 'Shared contact' : 'Received contact',
+      };
+      return '$verb: ${message.contactCard!.displayName}';
+    }
     if (message.attachment != null) {
       final verb = switch (message.deliveryState) {
         MessageDeliveryState.failed => 'Failed to send',
@@ -440,12 +449,14 @@ class ChatHistoryStore extends ChangeNotifier {
     await _persist();
   }
 
-  /// Updates an existing message's delivery status (e.g., `sending` -> `sent` or `failed`).
+  /// Updates an existing message's delivery status (e.g., `sending` -> `sent` or `failed`),
+  /// optionally recording its cross-device [protocolMessageKey].
   Future<void> updateMessageDelivery(
     String conversationId,
     String messageId,
     MessageDeliveryState deliveryState, {
     String? failureReason,
+    String? protocolMessageKey,
   }) async {
     await initialize();
     final list = _messagesByConversation[conversationId];
@@ -455,6 +466,7 @@ class ChatHistoryStore extends ChangeNotifier {
     final updated = list[idx].copyWith(
       deliveryState: deliveryState,
       failureReason: failureReason,
+      protocolMessageKey: protocolMessageKey,
       clearFailureReason:
           deliveryState != MessageDeliveryState.failed && failureReason == null,
     );
@@ -467,6 +479,39 @@ class ChatHistoryStore extends ChangeNotifier {
         );
       }
     }
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Updates one participant's (`'local'` or `'peer'`) reaction on an existing
+  /// message without modifying message timestamps, unread counts, or previews.
+  Future<void> updateMessageReaction(
+    String conversationId,
+    String messageId, {
+    required String participant,
+    String? emoji,
+  }) async {
+    if (participant != ChatMessage.reactionActorLocal &&
+        participant != ChatMessage.reactionActorPeer) {
+      throw ArgumentError.value(
+        participant,
+        'participant',
+        'Must be "${ChatMessage.reactionActorLocal}" or "${ChatMessage.reactionActorPeer}".',
+      );
+    }
+    if (emoji != null && !MessageReactionCodec.isSupportedEmoji(emoji)) {
+      throw ArgumentError.value(emoji, 'emoji', 'Unsupported reaction emoji.');
+    }
+    await initialize();
+    final list = _messagesByConversation[conversationId];
+    if (list == null) return;
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+    final updated = list[idx].withReaction(
+      participant: participant,
+      emoji: emoji,
+    );
+    list[idx] = updated;
     notifyListeners();
     await _persist();
   }
@@ -646,6 +691,9 @@ class ChatHistoryStore extends ChangeNotifier {
     'isEncrypted': m.isEncrypted,
     if (m.timestampEpochMs != null) 'timestampEpochMs': m.timestampEpochMs,
     if (m.failureReason != null) 'failureReason': m.failureReason,
+    if (m.protocolMessageKey != null)
+      'protocolMessageKey': m.protocolMessageKey,
+    if (m.reactions.isNotEmpty) 'reactions': m.reactions,
     if (m.attachment != null)
       'attachment': <String, Object?>{
         'fileName': m.attachment!.fileName,
@@ -654,6 +702,12 @@ class ChatHistoryStore extends ChangeNotifier {
         'fileBytes': m.attachment!.fileBytes,
         'localFilePath': m.attachment!.localFilePath,
         'sha256Hex': m.attachment!.sha256Hex,
+      },
+    if (m.contactCard != null)
+      'contactCard': <String, Object?>{
+        'chirpDropId': m.contactCard!.chirpDropId,
+        'displayName': m.contactCard!.displayName,
+        'about': m.contactCard!.about,
       },
   };
 
@@ -679,6 +733,42 @@ class ChatHistoryStore extends ChangeNotifier {
         );
       }
     }
+    ChatContactCardData? contactCard;
+    final rawCard = map['contactCard'];
+    if (rawCard is Map) {
+      final cardMap = Map<String, dynamic>.from(rawCard);
+      final rawId = cardMap['chirpDropId']?.toString();
+      final rawName = cardMap['displayName']?.toString();
+      final normalizedId =
+          rawId == null ? null : ProfileShareCodec.normalizeChirpDropId(rawId);
+      final cleanName =
+          rawName == null
+              ? null
+              : UserProfileValidator.sanitizeDisplayNameOrNull(rawName);
+      if (normalizedId != null && cleanName != null) {
+        contactCard = ChatContactCardData(
+          chirpDropId: normalizedId,
+          displayName: cleanName,
+          about: UserProfileValidator.sanitizeAbout(
+            cardMap['about']?.toString() ?? '',
+          ),
+        );
+      }
+    }
+    final reactions = <String, String>{};
+    final rawReactions = map['reactions'];
+    if (rawReactions is Map) {
+      for (final entry in rawReactions.entries) {
+        final actor = entry.key.toString();
+        final emoji = entry.value?.toString();
+        if ((actor == ChatMessage.reactionActorLocal ||
+                actor == ChatMessage.reactionActorPeer) &&
+            emoji != null &&
+            MessageReactionCodec.isSupportedEmoji(emoji)) {
+          reactions[actor] = emoji;
+        }
+      }
+    }
     return ChatMessage(
       id: id,
       isSent: map['isSent'] == true,
@@ -690,10 +780,21 @@ class ChatHistoryStore extends ChangeNotifier {
       dateGroupLabel: map['dateGroupLabel']?.toString(),
       text: map['text']?.toString(),
       attachment: attachment,
+      contactCard: contactCard,
       isEncrypted: map['isEncrypted'] == true,
       timestampEpochMs: (map['timestampEpochMs'] as num?)?.toInt(),
       failureReason: map['failureReason']?.toString(),
+      protocolMessageKey: _nonEmptyStringOrNull(map['protocolMessageKey']),
+      reactions:
+          reactions.isEmpty
+              ? const <String, String>{}
+              : Map<String, String>.unmodifiable(reactions),
     );
+  }
+
+  static String? _nonEmptyStringOrNull(Object? raw) {
+    final s = raw?.toString().trim();
+    return (s == null || s.isEmpty) ? null : s;
   }
 }
 

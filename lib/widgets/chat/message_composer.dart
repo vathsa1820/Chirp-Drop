@@ -17,6 +17,7 @@ class MessageComposer extends StatelessWidget {
     this.onPickRealFile,
     this.onPickGalleryImage,
     this.onPickDocumentFile,
+    this.onShareContactCard,
     this.pendingAttachmentPreview,
     this.isSendingRealFile = false,
     this.isSendingAcousticText = false,
@@ -31,6 +32,7 @@ class MessageComposer extends StatelessWidget {
   final VoidCallback? onPickRealFile;
   final VoidCallback? onPickGalleryImage;
   final VoidCallback? onPickDocumentFile;
+  final VoidCallback? onShareContactCard;
   final Widget? pendingAttachmentPreview;
   final bool isSendingRealFile;
   final bool isSendingAcousticText;
@@ -61,7 +63,9 @@ class MessageComposer extends StatelessWidget {
               onPickRealFile: onPickRealFile,
               onPickGalleryImage: onPickGalleryImage,
               onPickDocumentFile: onPickDocumentFile,
+              onShareContactCard: onShareContactCard,
               isSendingRealFile: isSendingRealFile,
+              isSendingAcousticText: isSendingAcousticText,
             ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -215,13 +219,17 @@ class _RealAttachmentShelf extends StatelessWidget {
     this.onPickRealFile,
     this.onPickGalleryImage,
     this.onPickDocumentFile,
+    this.onShareContactCard,
     this.isSendingRealFile = false,
+    this.isSendingAcousticText = false,
   });
 
   final VoidCallback? onPickRealFile;
   final VoidCallback? onPickGalleryImage;
   final VoidCallback? onPickDocumentFile;
+  final VoidCallback? onShareContactCard;
   final bool isSendingRealFile;
+  final bool isSendingAcousticText;
 
   @override
   Widget build(BuildContext context) {
@@ -257,6 +265,19 @@ class _RealAttachmentShelf extends StatelessWidget {
             accent: const Color(0xFF6DD49E),
             onTap: isSendingRealFile ? null : onPickRealFile,
           ),
+          if (onShareContactCard != null) ...[
+            const SizedBox(width: 8),
+            _AttachChip(
+              key: const ValueKey('attach_share_contact_chip'),
+              icon: Icons.contact_page_rounded,
+              label: isSendingAcousticText ? 'Sharing...' : 'Share Contact',
+              accent: ChirpColors.headerMint,
+              onTap:
+                  (isSendingAcousticText || isSendingRealFile)
+                      ? null
+                      : onShareContactCard,
+            ),
+          ],
         ],
       ),
     );

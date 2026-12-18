@@ -479,3 +479,38 @@ abstract final class EncryptedPacketCodec {
     return hi16 * 0x100000000 + lo32;
   }
 }
+
+/// Formats stable cross-device `protocolMessageKey` identifiers derived from
+/// already-transmitted encrypted protocol metadata without changing wire formats.
+abstract final class ProtocolMessageKey {
+  /// Formats `g:<epoch>:<direction>:<counter>` for GGWave `CD2:` messages.
+  static String ggwave({
+    required int keyEpoch,
+    required int senderDirection,
+    required int messageCounter,
+  }) {
+    return 'g:$keyEpoch:$senderDirection:$messageCounter';
+  }
+
+  /// Formats lowercase hexadecimal bytes for diagnostics/sessionSalt exposure.
+  static String saltBytesToHex(List<int> bytes) {
+    final buf = StringBuffer();
+    for (final b in bytes) {
+      buf.write((b & 0xFF).toRadixString(16).padLeft(2, '0'));
+    }
+    return buf.toString();
+  }
+
+  /// Formats `f:<first-16-hex-characters-of-sessionSalt>` for encrypted OFDM
+  /// file transfers (`>= 8` salt bytes required).
+  static String fileFromSaltBytes(List<int> sessionSalt) {
+    if (sessionSalt.length < 8) {
+      throw ArgumentError.value(
+        sessionSalt.length,
+        'sessionSalt.length',
+        'Requires at least 8 bytes (16 hex chars) for file protocolMessageKey.',
+      );
+    }
+    return 'f:${saltBytesToHex(sessionSalt.sublist(0, 8))}';
+  }
+}

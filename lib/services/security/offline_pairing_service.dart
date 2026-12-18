@@ -707,6 +707,18 @@ class PeerSecuritySession {
   /// Encrypts [utf8Text] using persisted monotonic TX counter (`txTextCounter`)
   /// so two GGWave messages can NEVER reuse a `(key, nonce)` even across restarts.
   Future<String> sealGgwaveText(String utf8Text) async {
+    return (await sealGgwaveTextWithMetadata(utf8Text)).wireText;
+  }
+
+  /// Same as [sealGgwaveText], also returning the wire packet's authenticated
+  /// [keyEpoch], [senderDirection], and [messageCounter].
+  Future<({
+    String wireText,
+    int keyEpoch,
+    int senderDirection,
+    int messageCounter,
+  })>
+  sealGgwaveTextWithMetadata(String utf8Text) async {
     if (!_record.isVerified) {
       throw const PairingVerificationException(
         'Peer trust must be verified before encrypting GGWave messages.',
@@ -725,16 +737,24 @@ class PeerSecuritySession {
       txTextCounter: nextCounter,
     );
 
-    final txKey = _deriveTextKey(senderDirection: _record.localDirection);
+    final epoch = _record.keyEpoch;
+    final senderDir = _record.localDirection;
+    final txKey = _deriveTextKey(senderDirection: senderDir);
     try {
-      return EncryptedPacketCodec.sealGgwaveTextSync(
+      final wireText = EncryptedPacketCodec.sealGgwaveTextSync(
         utf8Text: utf8Text,
         cipherSuite: _record.cipherSuite,
         pairId: _record.pairId,
-        keyEpoch: _record.keyEpoch,
-        senderDirection: _record.localDirection,
+        keyEpoch: epoch,
+        senderDirection: senderDir,
         messageCounter: nextCounter,
         textSessionKey: txKey,
+      );
+      return (
+        wireText: wireText,
+        keyEpoch: epoch,
+        senderDirection: senderDir,
+        messageCounter: nextCounter,
       );
     } finally {
       ChirpCryptoUtils.zeroBytes(txKey);
@@ -745,18 +765,32 @@ class PeerSecuritySession {
   /// rejecting tampered, wrong-key, wrong-epoch, or replayed messages, and
   /// persisting the updated RX anti-replay window.
   Future<String> openGgwaveText(String wireText) async {
+    return (await openGgwaveTextWithMetadata(wireText)).text;
+  }
+
+  /// Same as [openGgwaveText], also returning the decrypted packet's
+  /// [keyEpoch], [senderDirection], and [messageCounter].
+  Future<({
+    String text,
+    int keyEpoch,
+    int senderDirection,
+    int messageCounter,
+  })>
+  openGgwaveTextWithMetadata(String wireText) async {
     if (!_record.isVerified) {
       throw const PairingVerificationException(
         'Peer trust must be verified before decrypting GGWave messages.',
       );
     }
-    final rxKey = _deriveTextKey(senderDirection: _record.remoteDirection);
+    final expectedEpoch = _record.keyEpoch;
+    final remoteDir = _record.remoteDirection;
+    final rxKey = _deriveTextKey(senderDirection: remoteDir);
     try {
       final result = EncryptedPacketCodec.openGgwaveTextSync(
         wireText: wireText,
         expectedPairId: _record.pairId,
-        expectedKeyEpoch: _record.keyEpoch,
-        remoteSenderDirection: _record.remoteDirection,
+        expectedKeyEpoch: expectedEpoch,
+        remoteSenderDirection: remoteDir,
         remoteTextKey: rxKey,
         replayWindow: _rxTextWindow,
       );
@@ -765,7 +799,12 @@ class PeerSecuritySession {
         rxTextHighestAccepted: _rxTextWindow.highestAccepted,
         rxTextBitmapWords: _rxTextWindow.exportBitmapWords(),
       );
-      return result.text;
+      return (
+        text: result.text,
+        keyEpoch: expectedEpoch,
+        senderDirection: remoteDir,
+        messageCounter: result.messageCounter,
+      );
     } finally {
       ChirpCryptoUtils.zeroBytes(rxKey);
     }

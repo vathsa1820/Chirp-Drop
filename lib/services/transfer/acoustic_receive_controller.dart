@@ -12,6 +12,7 @@ import '../modem/ofdm_config.dart';
 import '../modem/ofdm_integrated_modem.dart';
 import '../modem/ofdm_sync.dart';
 import '../security/chirp_crypto.dart';
+import '../security/encrypted_packet_codec.dart';
 import '../security/offline_pairing_service.dart';
 import '../security/secure_key_storage.dart';
 import 'file_transfer_codec.dart';
@@ -68,6 +69,8 @@ class ReceivedFileRecord {
     required this.totalBytes,
     required this.sha256Hex,
     required this.completedAtUtc,
+    this.sessionSaltHex,
+    this.protocolMessageKey,
   });
 
   final String fileName;
@@ -75,6 +78,8 @@ class ReceivedFileRecord {
   final int totalBytes;
   final String sha256Hex;
   final DateTime completedAtUtc;
+  final String? sessionSaltHex;
+  final String? protocolMessageKey;
 }
 
 /// High-level UI lifecycle states for acoustic file reception.
@@ -1305,6 +1310,14 @@ class AcousticReceiveController extends ChangeNotifier {
       }
       _savedFilePath = targetFile.path;
       _verifiedSha256Hex = shaHex;
+      final String? saltHex =
+          (activeSalt != null && activeSalt.isNotEmpty)
+              ? ProtocolMessageKey.saltBytesToHex(activeSalt)
+              : null;
+      final String? protoMsgKey =
+          (activeSalt != null && activeSalt.length >= 8)
+              ? ProtocolMessageKey.fileFromSaltBytes(activeSalt)
+              : null;
       _completedFiles.add(
         ReceivedFileRecord(
           fileName: completed.metadata.fileName,
@@ -1312,6 +1325,8 @@ class AcousticReceiveController extends ChangeNotifier {
           totalBytes: completed.totalBytes,
           sha256Hex: shaHex,
           completedAtUtc: DateTime.now().toUtc(),
+          sessionSaltHex: saltHex,
+          protocolMessageKey: protoMsgKey,
         ),
       );
       _acceptedChunkBytes = completed.totalBytes;

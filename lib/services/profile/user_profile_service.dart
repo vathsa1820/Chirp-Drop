@@ -620,8 +620,9 @@ class UserProfileStore extends ChangeNotifier {
       about: UserProfileValidator.sanitizeAbout(payload.about),
       updatedAtUtc: DateTime.now().toUtc(),
     );
+    final nextMap = Map<int, PeerUserProfile>.of(_peerProfiles)..[pairId] = entry;
+    await _savePeersToDisk(nextMap);
     _peerProfiles[pairId] = entry;
-    await _savePeersToDisk();
     notifyListeners();
     return entry;
   }
@@ -662,11 +663,12 @@ class UserProfileStore extends ChangeNotifier {
     await tmp.rename(_profileFile.path);
   }
 
-  Future<void> _savePeersToDisk() async {
+  Future<void> _savePeersToDisk([Map<int, PeerUserProfile>? overrideMap]) async {
     if (inMemoryOnly) return;
     await storageDirectory.create(recursive: true);
     final tmp = File('${_peersFile.path}.tmp');
-    final list = _peerProfiles.values.map((e) => e.toJson()).toList();
+    final source = overrideMap ?? _peerProfiles;
+    final list = source.values.map((e) => e.toJson()).toList();
     await tmp.writeAsString(jsonEncode(list), flush: true);
     if (await _peersFile.exists()) {
       await _peersFile.delete();

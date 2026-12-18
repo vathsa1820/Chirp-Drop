@@ -6,7 +6,10 @@ import 'package:chirpdrop/models/home_models.dart';
 import 'package:chirpdrop/screens/chat_screen.dart';
 import 'package:chirpdrop/services/audio_models.dart';
 import 'package:chirpdrop/services/audio_service.dart';
+import 'package:chirpdrop/services/chat/chat_history_store.dart';
 import 'package:chirpdrop/services/ggwave/ggwave.dart';
+import 'package:chirpdrop/services/profile/profile.dart';
+import 'package:chirpdrop/services/security/security.dart';
 import 'package:chirpdrop/services/transfer/acoustic_send_controller.dart';
 import 'package:chirpdrop/theme/chirpdrop_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,7 +70,9 @@ class _FakeAudioService implements AudioIoService {
     this.gatePlay = false,
     this.playError,
     this.startCaptureError,
-  }) : captureDevice = const AudioDeviceInfo(
+    List<Float32List>? sharedPlayedBuffers,
+  }) : playedBuffers = sharedPlayedBuffers ?? <Float32List>[],
+       captureDevice = const AudioDeviceInfo(
          id: '1',
          name: 'Mock Microphone (48 kHz)',
          isInput: true,
@@ -82,7 +87,7 @@ class _FakeAudioService implements AudioIoService {
   final Object? startCaptureError;
   final AudioDeviceInfo captureDevice;
 
-  final List<Float32List> playedBuffers = <Float32List>[];
+  final List<Float32List> playedBuffers;
   final List<Completer<void>> playGates = <Completer<void>>[];
   final List<_FakeCaptureSession> captureSessions = <_FakeCaptureSession>[];
 
@@ -605,5 +610,197 @@ void main() {
       textController.dispose();
       sendController.dispose();
     });
+
+    testWidgets(
+      'encrypts and reassembles multi-chunk ChirpText (>71 B) in ChatScreen while keeping short messages & profile sharing intact',
+      (tester) async {
+        late OfflinePairingManager aliceMgr;
+        late OfflinePairingManager bobMgr;
+        late PeerSecuritySession aliceSess;
+        late PeerSecuritySession bobSess;
+        late UserProfileStore profileStore;
+        late ChatHistoryStore historyStore;
+        late ConversationPreview peerConv;
+        await tester.runAsync(() async {
+          aliceMgr = OfflinePairingManager(
+            storage: MemorySecureKeyStorage(),
+            localDeviceName: 'AlicePC',
+          );
+          bobMgr = OfflinePairingManager(
+            storage: MemorySecureKeyStorage(),
+            localDeviceName: 'BobPhone',
+          );
+          await aliceMgr.initialize();
+          await bobMgr.initialize();
+
+          final offer = await aliceMgr.createPairingOffer();
+          final accepted = await bobMgr.acceptPairingOffer(
+            PairingBundle.fromShareableCode(offer.toShareableCode()),
+          );
+          final completed = await aliceMgr.completePairingWithResponse(
+            localOffer: offer,
+            remoteResponse: PairingBundle.fromShareableCode(
+              accepted.responseBundle.toShareableCode(),
+            ),
+          );
+          await aliceMgr.confirmPeerTrust(completed.peer.pairId);
+          await bobMgr.confirmPeerTrust(accepted.peer.pairId);
+
+          aliceSess = await aliceMgr.openVerifiedSession(completed.peer.pairId);
+          bobSess = await bobMgr.openVerifiedSession(accepted.peer.pairId);
+
+          profileStore = UserProfileStore(inMemoryOnly: true);
+          await profileStore.initialize();
+          historyStore = ChatHistoryStore(inMemoryOnly: true);
+          await historyStore.initialize();
+          peerConv = await historyStore.upsertTrustedPeer(
+            bobSess.record,
+            isOnline: true,
+          );
+        });
+
+        final senderPlayedBuffers = <Float32List>[];
+        final receiverAudio = _FakeAudioService();
+        final senderText = AcousticTextController(
+          codec: codec,
+          audioServiceFactory: () => _FakeAudioService(
+            sharedPlayedBuffers: senderPlayedBuffers,
+          ),
+          securitySession: aliceSess,
+          requireEncryption: true,
+          preSilenceSeconds: 0.0,
+          postSilenceSeconds: 0.15,
+        );
+        final receiverText = AcousticTextController(
+          codec: codec,
+          audioServiceFactory: () => receiverAudio,
+          securitySession: bobSess,
+          requireEncryption: true,
+          preSilenceSeconds: 0.0,
+          postSilenceSeconds: 0.15,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ChirpDropTheme.dark,
+            home: ChatScreen(
+              conversation: peerConv,
+              onBack: () {},
+              securitySession: bobSess,
+              textController: receiverText,
+              historyStore: historyStore,
+              userProfileStore: profileStore,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Start listening on receiver ChatScreen.
+        await tester.tap(find.byKey(const ValueKey('ggwave_listen_toggle_button')));
+        await tester.pumpAndSettle();
+        expect(receiverText.isListening, isTrue);
+        final rxCapture = receiverAudio.captureSessions.single;
+
+        Future<void> playWaveToReceiver(Float32List samples) async {
+          final padded = _concatSamples([
+            samples,
+            Float32List(GgwaveConfig.samplesPerFrame * 6),
+          ]);
+          await tester.runAsync(() async {
+            for (var off = 0; off < padded.length; off += 2048) {
+              final end = math.min(off + 2048, padded.length);
+              rxCapture.emitChunk(padded.sublist(off, end));
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+          await tester.pumpAndSettle();
+        }
+
+        // 1. Short encrypted message (<= 71 B) uses single-frame path untouched.
+        const shortText = 'Short encrypted ping 🔐';
+        late AcousticTextSendResult shortRes;
+        await tester.runAsync(() async {
+          shortRes = await senderText.sendText(shortText);
+        });
+        expect(shortRes.succeeded, isTrue);
+        expect(senderPlayedBuffers.length, 1);
+        expect(aliceSess.record.txTextCounter, 1);
+
+        await playWaveToReceiver(senderPlayedBuffers.single);
+        expect(find.text(shortText), findsOneWidget);
+        expect(receiverText.receivedCount, 1);
+
+        // 2. Large encrypted message (> 71 B) with emojis & '|' splits into multiple
+        //    independently encrypted CD2 chunks transmitted sequentially, and renders
+        //    EXACTLY ONE complete message bubble only after the last chunk arrives.
+        senderPlayedBuffers.clear();
+        const longText =
+            'Long encrypted ChirpText 🚀👨‍👩‍👧‍👦 | supports >71 UTF-8 bytes cleanly across multiple GGWave frames! '
+            'Second sentence verifies SHA-256 & ordering. ✨';
+        late AcousticTextSendResult longRes;
+        await tester.runAsync(() async {
+          longRes = await senderText.sendText(longText);
+        });
+        expect(longRes.succeeded, isTrue);
+        expect(senderText.sentCount, 2);
+        final chunkCount = senderPlayedBuffers.length;
+        expect(chunkCount, greaterThanOrEqualTo(3));
+        expect(aliceSess.record.txTextCounter, 1 + chunkCount);
+
+        // Deliver chunks 0 .. chunkCount - 2 first -> zero partial bubbles!
+        for (int i = 0; i < chunkCount - 1; i++) {
+          await playWaveToReceiver(senderPlayedBuffers[i]);
+          expect(receiverText.receivedCount, 1);
+          expect(find.textContaining('CDT1|'), findsNothing);
+        }
+
+        // Deliver final chunk -> single complete bubble rendered & persisted!
+        await playWaveToReceiver(senderPlayedBuffers.last);
+        expect(receiverText.receivedCount, 2);
+        expect(find.text(longText), findsOneWidget);
+        final persisted = historyStore.messagesFor(peerConv.id);
+        expect(persisted.map((m) => m.text).toList(), equals([shortText, longText]));
+
+        // 3. Replaying an encrypted chunk must be rejected cleanly by anti-replay.
+        final beforeUnauth = receiverText.unauthenticatedMessageCount;
+        await playWaveToReceiver(senderPlayedBuffers.first);
+        expect(receiverText.unauthenticatedMessageCount, beforeUnauth + 1);
+        expect(receiverText.receivedCount, 2);
+
+        // 4. Profile-sharing (CDUP) still uses 1 frame and works cleanly afterward.
+        senderPlayedBuffers.clear();
+        final senderProfile = UserProfileRecord(
+          chirpDropId: 'CD-CAFE-1234',
+          displayName: 'Alice Updated',
+          about: 'Online via Sound',
+          updatedAtUtc: DateTime.utc(2026, 12, 17),
+        );
+        late AcousticTextSendResult profileRes;
+        await tester.runAsync(() async {
+          profileRes = await senderText.sendProfileUpdate(senderProfile);
+        });
+        expect(profileRes.succeeded, isTrue);
+        expect(senderPlayedBuffers.length, 1);
+        await playWaveToReceiver(senderPlayedBuffers.single);
+        expect(find.text('Alice Updated'), findsWidgets);
+
+        // 5. Missing-chunk incomplete transmission never displays partial text.
+        senderPlayedBuffers.clear();
+        await tester.runAsync(() async {
+          await senderText.sendText(
+            'Incomplete encrypted burst missing tail chunk over airwaves! ' * 2,
+          );
+        });
+        expect(senderPlayedBuffers.length, greaterThanOrEqualTo(2));
+        expect(receiverText.receivedCount, 3);
+        await playWaveToReceiver(senderPlayedBuffers.first);
+        expect(receiverText.receivedCount, 3);
+        expect(find.textContaining('Incomplete encrypted burst'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        senderText.dispose();
+        receiverText.dispose();
+      },
+    );
   });
 }

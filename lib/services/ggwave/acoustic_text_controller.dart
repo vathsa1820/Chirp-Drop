@@ -5,12 +5,15 @@ import 'package:flutter/foundation.dart';
 
 import '../audio_models.dart';
 import '../audio_service.dart';
+import '../chat/reaction_codec.dart';
+import '../profile/contact_exchange_codec.dart';
 import '../profile/user_profile_service.dart';
 import '../security/chirp_crypto.dart';
 import '../security/encrypted_packet_codec.dart';
 import '../security/offline_pairing_service.dart';
 import 'ggwave_native.dart';
 import 'ggwave_service.dart';
+import 'text_chunking_codec.dart';
 
 /// Lifecycle states for the GGWave live listener.
 enum AcousticTextListenState {
@@ -26,11 +29,69 @@ class AcousticReceivedTextEvent {
     required this.text,
     required this.receivedAt,
     required this.utf8ByteLength,
+    this.keyEpoch,
+    this.senderDirection,
+    this.messageCounter,
+    this.protocolMessageKey,
   });
 
   final String text;
   final DateTime receivedAt;
   final int utf8ByteLength;
+  final int? keyEpoch;
+  final int? senderDirection;
+  final int? messageCounter;
+  final String? protocolMessageKey;
+}
+
+/// Validated contact card received exclusively over a verified encrypted peer
+/// session. Does not automatically save contacts or confer device trust.
+class AcousticReceivedContactCardEvent {
+  const AcousticReceivedContactCardEvent({
+    required this.contactCard,
+    required this.receivedAt,
+    required this.utf8ByteLength,
+    required this.pairId,
+    this.keyEpoch,
+    this.senderDirection,
+    this.messageCounter,
+    this.protocolMessageKey,
+  });
+
+  final ContactCardPayload contactCard;
+  final DateTime receivedAt;
+  final int utf8ByteLength;
+  final int pairId;
+  final int? keyEpoch;
+  final int? senderDirection;
+  final int? messageCounter;
+  final String? protocolMessageKey;
+}
+
+/// Validated message reaction received exclusively over a verified encrypted
+/// peer session (`CDR1|1|...`). Never emitted as an ordinary chat message.
+class AcousticReceivedReactionEvent {
+  const AcousticReceivedReactionEvent({
+    required this.reaction,
+    required this.receivedAt,
+    required this.utf8ByteLength,
+    required this.pairId,
+    this.keyEpoch,
+    this.senderDirection,
+    this.messageCounter,
+  });
+
+  final MessageReactionPayload reaction;
+  final DateTime receivedAt;
+  final int utf8ByteLength;
+  final int pairId;
+  final int? keyEpoch;
+  final int? senderDirection;
+  final int? messageCounter;
+
+  String get targetProtocolMessageKey => reaction.protocolMessageKey;
+  String? get emoji => reaction.emoji;
+  bool get isRemoval => reaction.isRemoval;
 }
 
 /// Outcome returned by [AcousticTextController.sendText].
@@ -41,6 +102,10 @@ class AcousticTextSendResult {
     this.utf8ByteLength = 0,
     this.durationSeconds = 0.0,
     this.errorMessage,
+    this.keyEpoch,
+    this.senderDirection,
+    this.messageCounter,
+    this.protocolMessageKey,
   });
 
   final bool succeeded;
@@ -48,6 +113,10 @@ class AcousticTextSendResult {
   final int utf8ByteLength;
   final double durationSeconds;
   final String? errorMessage;
+  final int? keyEpoch;
+  final int? senderDirection;
+  final int? messageCounter;
+  final String? protocolMessageKey;
 }
 
 /// Coordinates real GGWave 48 kHz mono float32 acoustic text encoding,
@@ -67,7 +136,11 @@ class AcousticTextController extends ChangeNotifier {
     this.outputDeviceId,
     this.securitySession,
     this.requireEncryption = false,
+    this.onContactCardReceived,
+    this.onReactionReceived,
+    TextChunkReassembler? reassembler,
   }) : _codec = codec ?? NativeGgwaveCodec(),
+       _reassembler = reassembler ?? TextChunkReassembler(),
        _audioServiceFactory =
            audioServiceFactory ??
            (() => createPlatformAudioService(format: AudioFormat.ofdmDefault)) {
@@ -87,6 +160,7 @@ class AcousticTextController extends ChangeNotifier {
   }
 
   final GgwaveCodec _codec;
+  final TextChunkReassembler _reassembler;
   final AudioIoService Function() _audioServiceFactory;
   final bool Function()? isExternalTxBusy;
   final bool Function()? isExternalRxBusy;
@@ -100,18 +174,28 @@ class AcousticTextController extends ChangeNotifier {
   String? outputDeviceId;
   bool requireEncryption;
   PeerSecuritySession? securitySession;
+  ValueChanged<AcousticReceivedContactCardEvent>? onContactCardReceived;
+  ValueChanged<AcousticReceivedReactionEvent>? onReactionReceived;
 
   bool get isEncrypted => securitySession != null || requireEncryption;
   int get maxAllowedTextBytes => isEncrypted
       ? EncryptedPacketCodec.ggwaveMaxPlaintextUtf8Bytes
       : GgwaveConfig.maxTextBytes;
 
-  Future<void> _rxDecryptChain = Future<void>.value();
+  Future<void>? _rxDecryptChain;
+  final Map<String, ({int keyEpoch, int senderDirection, int chunk0Counter})>
+  _chunk0MetaByBufferKey =
+      <String, ({int keyEpoch, int senderDirection, int chunk0Counter})>{};
   int _unauthenticatedMessageCount = 0;
   int get unauthenticatedMessageCount => _unauthenticatedMessageCount;
 
   final StreamController<AcousticReceivedTextEvent> _receivedController =
       StreamController<AcousticReceivedTextEvent>.broadcast();
+  final StreamController<AcousticReceivedContactCardEvent>
+      _contactCardController =
+      StreamController<AcousticReceivedContactCardEvent>.broadcast();
+  final StreamController<AcousticReceivedReactionEvent> _reactionController =
+      StreamController<AcousticReceivedReactionEvent>.broadcast();
 
   bool _isSending = false;
   AcousticTextListenState _listenState = AcousticTextListenState.idle;
@@ -120,6 +204,8 @@ class AcousticTextController extends ChangeNotifier {
   String? _lastErrorMessage;
   int _sentCount = 0;
   int _receivedCount = 0;
+  int _receivedContactCardCount = 0;
+  int _receivedReactionCount = 0;
   int _corruptedFrameCount = 0;
 
   AudioIoService? _txAudioService;
@@ -138,6 +224,16 @@ class AcousticTextController extends ChangeNotifier {
   Stream<AcousticReceivedTextEvent> get receivedMessages =>
       _receivedController.stream;
 
+  /// Broadcast stream of validated contact cards received over a verified
+  /// encrypted session (`CDC1|1|...`).
+  Stream<AcousticReceivedContactCardEvent> get receivedContactCards =>
+      _contactCardController.stream;
+
+  /// Broadcast stream of validated emoji reactions (`CDR1|1|...`) received
+  /// exclusively over a verified encrypted session.
+  Stream<AcousticReceivedReactionEvent> get receivedReactions =>
+      _reactionController.stream;
+
   bool get isSending => _isSending;
   AcousticTextListenState get listenState => _listenState;
   bool get isListening =>
@@ -148,6 +244,8 @@ class AcousticTextController extends ChangeNotifier {
   String? get lastErrorMessage => _lastErrorMessage;
   int get sentCount => _sentCount;
   int get receivedCount => _receivedCount;
+  int get receivedContactCardCount => _receivedContactCardCount;
+  int get receivedReactionCount => _receivedReactionCount;
   int get corruptedFrameCount => _corruptedFrameCount;
 
   /// Sends validated local [profile] metadata strictly over an active
@@ -165,6 +263,88 @@ class AcousticTextController extends ChangeNotifier {
       );
     }
     final frame = ProfileShareCodec.encode(profile);
+    return sendText(frame);
+  }
+
+  /// Sends a validated [contactCard] strictly over an active verified
+  /// encrypted [securitySession], reusing `CD2:` encryption and automatic
+  /// `CDT1` chunking when the encoded card exceeds 71 UTF-8 bytes.
+  Future<AcousticTextSendResult> sendContactCard(
+    ContactCardPayload contactCard,
+  ) {
+    final session = securitySession;
+    if (session == null || !session.record.isVerified) {
+      const msg =
+          'Contact exchange requires an active verified encrypted session.';
+      _lastErrorMessage = msg;
+      _statusMessage = msg;
+      _notifySafely();
+      return Future<AcousticTextSendResult>.value(
+        const AcousticTextSendResult(
+          succeeded: false,
+          text: '',
+          errorMessage: msg,
+        ),
+      );
+    }
+    final String frame;
+    try {
+      frame = ContactCardCodec.encode(contactCard);
+    } on FormatException catch (e) {
+      _lastErrorMessage = e.message;
+      _statusMessage = e.message;
+      _notifySafely();
+      return Future<AcousticTextSendResult>.value(
+        AcousticTextSendResult(
+          succeeded: false,
+          text: '',
+          errorMessage: e.message,
+        ),
+      );
+    }
+    return sendText(frame);
+  }
+
+  /// Sends a validated emoji reaction (or removal when [emoji] is `null`/`'-'`)
+  /// targeting [protocolMessageKey] strictly over an active verified
+  /// encrypted [securitySession].
+  Future<AcousticTextSendResult> sendReaction({
+    required String protocolMessageKey,
+    String? emoji,
+  }) {
+    final session = securitySession;
+    if (session == null || !session.record.isVerified) {
+      const msg =
+          'Message reactions require an active verified encrypted session.';
+      _lastErrorMessage = msg;
+      _statusMessage = msg;
+      _notifySafely();
+      return Future<AcousticTextSendResult>.value(
+        const AcousticTextSendResult(
+          succeeded: false,
+          text: '',
+          errorMessage: msg,
+        ),
+      );
+    }
+    final String frame;
+    try {
+      frame = MessageReactionCodec.encodeReaction(
+        protocolMessageKey: protocolMessageKey,
+        emoji: emoji,
+      );
+    } on FormatException catch (e) {
+      _lastErrorMessage = e.message;
+      _statusMessage = e.message;
+      _notifySafely();
+      return Future<AcousticTextSendResult>.value(
+        AcousticTextSendResult(
+          succeeded: false,
+          text: '',
+          errorMessage: e.message,
+        ),
+      );
+    }
     return sendText(frame);
   }
 
@@ -194,20 +374,6 @@ class AcousticTextController extends ChangeNotifier {
 
     final utf8Bytes = utf8.encode(normalized);
     final limitBytes = maxAllowedTextBytes;
-    if (utf8Bytes.length > limitBytes) {
-      final msg = isEncrypted
-          ? 'Encrypted GGWave message is ${utf8Bytes.length} UTF-8 bytes (max $limitBytes B).'
-          : 'Message is ${utf8Bytes.length} UTF-8 bytes (max $limitBytes B).';
-      _lastErrorMessage = msg;
-      _statusMessage = msg;
-      _notifySafely();
-      return AcousticTextSendResult(
-        succeeded: false,
-        text: normalized,
-        utf8ByteLength: utf8Bytes.length,
-        errorMessage: msg,
-      );
-    }
 
     if (requireEncryption && securitySession == null) {
       const msg =
@@ -236,78 +402,168 @@ class AcousticTextController extends ChangeNotifier {
       );
     }
 
+    final EncodedTextMessage encodedMessage;
+    try {
+      encodedMessage = TextChunkingCodec.encodeMessage(
+        normalized,
+        maxChunkBytes: limitBytes,
+      );
+    } on GgwaveException catch (e) {
+      _lastErrorMessage = e.message;
+      _statusMessage = e.message;
+      _notifySafely();
+      return AcousticTextSendResult(
+        succeeded: false,
+        text: normalized,
+        utf8ByteLength: utf8Bytes.length,
+        errorMessage: e.message,
+      );
+    } on FormatException catch (e) {
+      _lastErrorMessage = e.message;
+      _statusMessage = e.message;
+      _notifySafely();
+      return AcousticTextSendResult(
+        succeeded: false,
+        text: normalized,
+        utf8ByteLength: utf8Bytes.length,
+        errorMessage: e.message,
+      );
+    }
+
+    final framesToSend = encodedMessage.frames;
+
     _isSending = true;
     _txCancelled = false;
     _lastErrorMessage = null;
-    _statusMessage = isEncrypted
-        ? 'Encrypting & encoding GGWave (${utf8Bytes.length} B)...'
-        : 'Encoding GGWave audio (${utf8Bytes.length} B)...';
+    _statusMessage = encodedMessage.isChunked
+        ? (isEncrypted
+              ? 'Encrypting & sending ${framesToSend.length} GGWave chunks (${utf8Bytes.length} B)...'
+              : 'Sending ${framesToSend.length} GGWave chunks (${utf8Bytes.length} B)...')
+        : (isEncrypted
+              ? 'Encrypting & encoding GGWave (${utf8Bytes.length} B)...'
+              : 'Encoding GGWave audio (${utf8Bytes.length} B)...');
     _notifySafely();
 
     AudioIoService? txAudio;
+    double totalDurationSec = 0.0;
+    int? txKeyEpoch;
+    int? txSenderDirection;
+    int? txFirstCounter;
     try {
       final activeSecurity = securitySession;
-      final wireText = activeSecurity != null
-          ? await activeSecurity.sealGgwaveText(normalized)
-          : normalized;
-      final rawPcm = _codec.encodeText(
-        wireText,
-        protocolId: protocolId,
-        volume: volume,
-      );
-      if (_disposed || _txCancelled) {
-        return AcousticTextSendResult(
-          succeeded: false,
-          text: normalized,
-          utf8ByteLength: utf8Bytes.length,
-          errorMessage: 'Transmission cancelled.',
-        );
-      }
-
       final leadSamples =
           (preSilenceSeconds * GgwaveConfig.sampleRate).round();
       final tailSamples =
           (postSilenceSeconds * GgwaveConfig.sampleRate).round();
-      final playbackBuffer = _buildSafePlaybackBuffer(
-        rawPcm,
-        leadingSilenceSamples: leadSamples,
-        trailingSilenceSamples: tailSamples,
-      );
 
-      txAudio = _audioServiceFactory();
-      _txAudioService = txAudio;
-      _statusMessage = 'Playing GGWave message...';
-      _notifySafely();
+      for (int i = 0; i < framesToSend.length; i++) {
+        if (_disposed || _txCancelled) {
+          return AcousticTextSendResult(
+            succeeded: false,
+            text: normalized,
+            utf8ByteLength: utf8Bytes.length,
+            errorMessage: 'Transmission cancelled.',
+          );
+        }
 
-      final playFuture = txAudio.play(
-        playbackBuffer,
-        outputDeviceId: outputDeviceId,
-      );
-      _activeTxPlayFuture = playFuture.then<void>((_) {}, onError: (_) {});
-      final playResult = await playFuture;
-      _activeTxPlayFuture = null;
-
-      if (_disposed || _txCancelled) {
-        return AcousticTextSendResult(
-          succeeded: false,
-          text: normalized,
-          utf8ByteLength: utf8Bytes.length,
-          errorMessage: 'Transmission cancelled.',
+        final frameText = framesToSend[i];
+        final String wireText;
+        if (activeSecurity != null) {
+          final sealed = await activeSecurity.sealGgwaveTextWithMetadata(
+            frameText,
+          );
+          wireText = sealed.wireText;
+          if (i == 0) {
+            txKeyEpoch = sealed.keyEpoch;
+            txSenderDirection = sealed.senderDirection;
+            txFirstCounter = sealed.messageCounter;
+          }
+        } else {
+          wireText = frameText;
+        }
+        final rawPcm = _codec.encodeText(
+          wireText,
+          protocolId: protocolId,
+          volume: volume,
         );
+        if (_disposed || _txCancelled) {
+          return AcousticTextSendResult(
+            succeeded: false,
+            text: normalized,
+            utf8ByteLength: utf8Bytes.length,
+            errorMessage: 'Transmission cancelled.',
+          );
+        }
+
+        final playbackBuffer = _buildSafePlaybackBuffer(
+          rawPcm,
+          leadingSilenceSamples: leadSamples,
+          trailingSilenceSamples: tailSamples,
+        );
+
+        txAudio = _audioServiceFactory();
+        _txAudioService = txAudio;
+        _statusMessage = encodedMessage.isChunked
+            ? 'Playing GGWave chunk ${i + 1}/${framesToSend.length}...'
+            : 'Playing GGWave message...';
+        _notifySafely();
+
+        final playFuture = txAudio.play(
+          playbackBuffer,
+          outputDeviceId: outputDeviceId,
+        );
+        _activeTxPlayFuture = playFuture.then<void>((_) {}, onError: (_) {});
+        final playResult = await playFuture;
+        _activeTxPlayFuture = null;
+
+        final playedAudio = txAudio;
+        txAudio = null;
+        _txAudioService = null;
+        if (!playedAudio.isDisposed) {
+          try {
+            await playedAudio.dispose();
+          } catch (_) {}
+        }
+
+        if (_disposed || _txCancelled) {
+          return AcousticTextSendResult(
+            succeeded: false,
+            text: normalized,
+            utf8ByteLength: utf8Bytes.length,
+            errorMessage: 'Transmission cancelled.',
+          );
+        }
+
+        totalDurationSec +=
+            playResult.duration.inMilliseconds / Duration.millisecondsPerSecond;
       }
 
       _sentCount++;
-      final durationSec =
-          playResult.duration.inMilliseconds / Duration.millisecondsPerSecond;
-      _statusMessage =
-          'Sent over GGWave (${durationSec.toStringAsFixed(1)} s)';
+      _statusMessage = encodedMessage.isChunked
+          ? 'Sent ${framesToSend.length} chunks over GGWave (${totalDurationSec.toStringAsFixed(1)} s)'
+          : 'Sent over GGWave (${totalDurationSec.toStringAsFixed(1)} s)';
       _notifySafely();
+
+      final String? protocolMessageKey =
+          (txKeyEpoch != null &&
+                  txSenderDirection != null &&
+                  txFirstCounter != null)
+              ? ProtocolMessageKey.ggwave(
+                keyEpoch: txKeyEpoch,
+                senderDirection: txSenderDirection,
+                messageCounter: txFirstCounter,
+              )
+              : null;
 
       return AcousticTextSendResult(
         succeeded: true,
         text: normalized,
         utf8ByteLength: utf8Bytes.length,
-        durationSeconds: durationSec,
+        durationSeconds: totalDurationSec,
+        keyEpoch: txKeyEpoch,
+        senderDirection: txSenderDirection,
+        messageCounter: txFirstCounter,
+        protocolMessageKey: protocolMessageKey,
       );
     } catch (e) {
       final msg = switch (e) {
@@ -478,11 +734,25 @@ class AcousticTextController extends ChangeNotifier {
         final trimmed = message.trim();
         if (trimmed.isEmpty || trimmed.startsWith('CDB1|')) continue;
         if (!isEncrypted && !EncryptedPacketCodec.isEncryptedGgwaveText(trimmed)) {
-          _emitDecodedTextSync(trimmed);
-        } else {
-          _rxDecryptChain = _rxDecryptChain.then(
-            (_) => _handleDecodedGgwaveMessage(trimmed, generation),
+          _ingestDecodedPlaintext(
+            trimmed,
+            senderKey: 'broadcast',
+            isAuthenticatedPeer: false,
           );
+        } else {
+          final prev = _rxDecryptChain;
+          late final Future<void> next;
+          next = (prev == null
+                  ? _handleDecodedGgwaveMessage(trimmed, generation)
+                  : prev.then(
+                    (_) => _handleDecodedGgwaveMessage(trimmed, generation),
+                  ))
+              .whenComplete(() {
+                if (identical(_rxDecryptChain, next)) {
+                  _rxDecryptChain = null;
+                }
+              });
+          _rxDecryptChain = next;
         }
       }
     } on GgwaveInvalidUtf8Exception {
@@ -506,17 +776,26 @@ class AcousticTextController extends ChangeNotifier {
     if (_disposed || generation != _listenGeneration) return;
     final activeSecurity = securitySession;
     final String plaintext;
+    var wasAuthenticatedPeer = false;
+    int? keyEpoch;
+    int? senderDirection;
+    int? messageCounter;
     if (EncryptedPacketCodec.isEncryptedGgwaveText(trimmed)) {
-      if (activeSecurity == null) {
+      if (activeSecurity == null || !activeSecurity.record.isVerified) {
         _corruptedFrameCount++;
         _unauthenticatedMessageCount++;
         _statusMessage =
-            'Rejected encrypted GGWave message without paired peer';
+            'Rejected encrypted GGWave message without verified paired peer';
         _notifySafely();
         return;
       }
       try {
-        plaintext = await activeSecurity.openGgwaveText(trimmed);
+        final opened = await activeSecurity.openGgwaveTextWithMetadata(trimmed);
+        plaintext = opened.text;
+        keyEpoch = opened.keyEpoch;
+        senderDirection = opened.senderDirection;
+        messageCounter = opened.messageCounter;
+        wasAuthenticatedPeer = activeSecurity.record.isVerified;
       } on ChirpSecurityException catch (e) {
         _corruptedFrameCount++;
         _unauthenticatedMessageCount++;
@@ -537,15 +816,234 @@ class AcousticTextController extends ChangeNotifier {
     }
 
     if (_disposed || generation != _listenGeneration) return;
-    _emitDecodedTextSync(plaintext);
+    final senderKey = activeSecurity != null
+        ? 'peer-${activeSecurity.pairId}-e${activeSecurity.record.keyEpoch}'
+        : 'broadcast';
+    _ingestDecodedPlaintext(
+      plaintext,
+      senderKey: senderKey,
+      isAuthenticatedPeer: wasAuthenticatedPeer,
+      verifiedPairId: wasAuthenticatedPeer ? activeSecurity?.pairId : null,
+      keyEpoch: wasAuthenticatedPeer ? keyEpoch : null,
+      senderDirection: wasAuthenticatedPeer ? senderDirection : null,
+      messageCounter: wasAuthenticatedPeer ? messageCounter : null,
+    );
   }
 
-  void _emitDecodedTextSync(String plaintext) {
+  void _ingestDecodedPlaintext(
+    String plaintext, {
+    required String senderKey,
+    required bool isAuthenticatedPeer,
+    int? verifiedPairId,
+    int? keyEpoch,
+    int? senderDirection,
+    int? messageCounter,
+  }) {
+    final res = _reassembler.ingest(plaintext, senderKey: senderKey);
+    for (final expired in res.expiredMessages) {
+      _chunk0MetaByBufferKey.remove('${expired.senderKey}::${expired.messageId}');
+    }
+    final compositeKey =
+        res.messageId == null ? null : '$senderKey::${res.messageId}';
+
+    switch (res.status) {
+      case TextReassemblyStatus.passthrough:
+      case TextReassemblyStatus.completed:
+        final assembled = res.assembledText!;
+        int? resolvedEpoch = keyEpoch;
+        int? resolvedDirection = senderDirection;
+        int? resolvedCounter = messageCounter;
+        if (res.status == TextReassemblyStatus.completed &&
+            compositeKey != null) {
+          final storedChunk0 = _chunk0MetaByBufferKey.remove(compositeKey);
+          if (res.chunkIndex != 0 && storedChunk0 != null) {
+            resolvedEpoch = storedChunk0.keyEpoch;
+            resolvedDirection = storedChunk0.senderDirection;
+            resolvedCounter = storedChunk0.chunk0Counter;
+          }
+        }
+        final String? protocolMessageKey =
+            (isAuthenticatedPeer &&
+                    resolvedEpoch != null &&
+                    resolvedDirection != null &&
+                    resolvedCounter != null)
+                ? ProtocolMessageKey.ggwave(
+                  keyEpoch: resolvedEpoch,
+                  senderDirection: resolvedDirection,
+                  messageCounter: resolvedCounter,
+                )
+                : null;
+        if (ContactCardCodec.isContactCardFrame(assembled)) {
+          _handleDecodedContactCardSync(
+            assembled,
+            isAuthenticatedPeer: isAuthenticatedPeer,
+            verifiedPairId: verifiedPairId,
+            keyEpoch: resolvedEpoch,
+            senderDirection: resolvedDirection,
+            messageCounter: resolvedCounter,
+            protocolMessageKey: protocolMessageKey,
+          );
+          return;
+        }
+        if (MessageReactionCodec.isReactionFrame(assembled)) {
+          _handleDecodedReactionSync(
+            assembled,
+            isAuthenticatedPeer: isAuthenticatedPeer,
+            verifiedPairId: verifiedPairId,
+            keyEpoch: resolvedEpoch,
+            senderDirection: resolvedDirection,
+            messageCounter: resolvedCounter,
+          );
+          return;
+        }
+        _emitDecodedTextSync(
+          assembled,
+          keyEpoch: isAuthenticatedPeer ? resolvedEpoch : null,
+          senderDirection: isAuthenticatedPeer ? resolvedDirection : null,
+          messageCounter: isAuthenticatedPeer ? resolvedCounter : null,
+          protocolMessageKey: protocolMessageKey,
+        );
+      case TextReassemblyStatus.incomplete:
+        if (isAuthenticatedPeer &&
+            res.chunkIndex == 0 &&
+            compositeKey != null &&
+            keyEpoch != null &&
+            senderDirection != null &&
+            messageCounter != null) {
+          _chunk0MetaByBufferKey[compositeKey] = (
+            keyEpoch: keyEpoch,
+            senderDirection: senderDirection,
+            chunk0Counter: messageCounter,
+          );
+        }
+        _statusMessage =
+            'Receiving ChirpText (${res.receivedChunks}/${res.totalChunks} chunks)...';
+        _notifySafely();
+      case TextReassemblyStatus.duplicate:
+        // Ignore duplicate chunk frames cleanly without emitting duplicate bubbles.
+        break;
+      case TextReassemblyStatus.rejected:
+        if (compositeKey != null) {
+          _chunk0MetaByBufferKey.remove(compositeKey);
+        }
+        _corruptedFrameCount++;
+        _statusMessage =
+            'Rejected invalid ChirpText chunk: ${res.errorMessage ?? 'invalid'}';
+        _notifySafely();
+    }
+  }
+
+  void _handleDecodedContactCardSync(
+    String wireFrame, {
+    required bool isAuthenticatedPeer,
+    required int? verifiedPairId,
+    int? keyEpoch,
+    int? senderDirection,
+    int? messageCounter,
+    String? protocolMessageKey,
+  }) {
+    final activeSecurity = securitySession;
+    if (!isAuthenticatedPeer ||
+        verifiedPairId == null ||
+        activeSecurity == null ||
+        !activeSecurity.record.isVerified ||
+        activeSecurity.pairId != verifiedPairId) {
+      _corruptedFrameCount++;
+      _unauthenticatedMessageCount++;
+      _statusMessage = 'Rejected unauthenticated contact card';
+      _notifySafely();
+      return;
+    }
+    final parsed = ContactCardCodec.tryParse(wireFrame);
+    if (parsed == null) {
+      _corruptedFrameCount++;
+      _statusMessage = 'Rejected malformed contact card';
+      _notifySafely();
+      return;
+    }
+    _receivedContactCardCount++;
+    final event = AcousticReceivedContactCardEvent(
+      contactCard: parsed,
+      receivedAt: DateTime.now(),
+      utf8ByteLength: utf8.encode(wireFrame).length,
+      pairId: verifiedPairId,
+      keyEpoch: keyEpoch,
+      senderDirection: senderDirection,
+      messageCounter: messageCounter,
+      protocolMessageKey: protocolMessageKey,
+    );
+    if (!_contactCardController.isClosed) {
+      _contactCardController.add(event);
+    }
+    onContactCardReceived?.call(event);
+    _statusMessage = 'Received contact card (${parsed.displayName})';
+    _notifySafely();
+  }
+
+  void _handleDecodedReactionSync(
+    String wireFrame, {
+    required bool isAuthenticatedPeer,
+    required int? verifiedPairId,
+    int? keyEpoch,
+    int? senderDirection,
+    int? messageCounter,
+  }) {
+    final activeSecurity = securitySession;
+    if (!isAuthenticatedPeer ||
+        verifiedPairId == null ||
+        activeSecurity == null ||
+        !activeSecurity.record.isVerified ||
+        activeSecurity.pairId != verifiedPairId) {
+      _corruptedFrameCount++;
+      _unauthenticatedMessageCount++;
+      _statusMessage = 'Rejected unauthenticated message reaction';
+      _notifySafely();
+      return;
+    }
+    final parsed = MessageReactionCodec.tryParse(wireFrame);
+    if (parsed == null) {
+      _corruptedFrameCount++;
+      _statusMessage = 'Rejected malformed message reaction';
+      _notifySafely();
+      return;
+    }
+    _receivedReactionCount++;
+    final event = AcousticReceivedReactionEvent(
+      reaction: parsed,
+      receivedAt: DateTime.now(),
+      utf8ByteLength: utf8.encode(wireFrame).length,
+      pairId: verifiedPairId,
+      keyEpoch: keyEpoch,
+      senderDirection: senderDirection,
+      messageCounter: messageCounter,
+    );
+    if (!_reactionController.isClosed) {
+      _reactionController.add(event);
+    }
+    onReactionReceived?.call(event);
+    _statusMessage =
+        parsed.isRemoval
+            ? 'Removed reaction on ${parsed.protocolMessageKey}'
+            : 'Received reaction ${parsed.emoji}';
+    _notifySafely();
+  }
+
+  void _emitDecodedTextSync(
+    String plaintext, {
+    int? keyEpoch,
+    int? senderDirection,
+    int? messageCounter,
+    String? protocolMessageKey,
+  }) {
     _receivedCount++;
     final event = AcousticReceivedTextEvent(
       text: plaintext,
       receivedAt: DateTime.now(),
       utf8ByteLength: utf8.encode(plaintext).length,
+      keyEpoch: keyEpoch,
+      senderDirection: senderDirection,
+      messageCounter: messageCounter,
+      protocolMessageKey: protocolMessageKey,
     );
     if (!_receivedController.isClosed) {
       _receivedController.add(event);
@@ -628,10 +1126,14 @@ class AcousticTextController extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _txCancelled = true;
+    _reassembler.clear();
+    _chunk0MetaByBufferKey.clear();
     final gen = ++_listenGeneration;
     unawaited(_cleanupRx(gen));
     unawaited(_cleanupTx());
     unawaited(_receivedController.close());
+    unawaited(_contactCardController.close());
+    unawaited(_reactionController.close());
     super.dispose();
   }
 }
